@@ -1,0 +1,145 @@
+# Handoff - where Sidekick stands (2026-12-10)
+
+Read this first if you are an AI (Claude, Codex, Cursor, Gemini, ...) picking
+up this project in a new session. Then `docs/progress.md` (status, gaps,
+session log) and `docs/architecture.md` (how it works).
+
+## What the project is
+
+Sidekick lets an AI work in the user's own logged-in Chromium browsers
+(Chrome, Edge, Brave) through an MV3 extension + a local MCP bridge, fast,
+with a side panel where the user watches, pauses and sends notes.
+
+- `bridge/server.js` - MCP server (stdio) + WebSocket on `127.0.0.1:17345–17354`
+  (auto-picks next free port, or pin via `--port` / `SIDEKICK_PORT`).
+- `extension/background.js` - service worker: multi-port sessions, tools,
+  per-agent tab groups, settle, table loop, debugger input.
+- `extension/content.js` - page script: page view, refs, fill/click, tables.
+- `test/e2e.mjs` + `test/agents.mjs` - `npm test`, headless Chrome, ~32 s,
+  must pass before committing. `test/fixture/` - local test pages.
+
+Plain JS, no build step, Node >= 20, Windows.
+
+## The user and how to work with them
+
+- The maintainer runs a digital marketing agency (many client ad
+  accounts in Meta Business). Writes short messages; mixes typos - read for
+  intent.
+- **Speed is everything** ("if it is too slow I will do it myself"). Also
+  watch token use: they stopped a long debug session for cost. Prefer few,
+  targeted steps; stop and report instead of long trial and error.
+- **Commit directly on `main`**, no feature branches. Commit only when he
+  asks, and only after `npm test` passes.
+- Never write the pairing code into repo files.
+- Safety rules are product features (see AGENTS.md / CLAUDE.md): never fill
+  passwords, card/bank, government/tax IDs, OTPs; no CAPTCHA workarounds;
+  only touch tabs in each agent's own tab group (e.g. orange "Claude", blue
+  "Antigravity"); confirm before Submit/Pay/Delete/Publish and before sending
+  messages; with several browsers connected never guess which one.
+- After changing extension files the user must click reload at
+  `chrome://extensions` / `edge://extensions` / `brave://extensions`.
+  Bridge changes need a new AI session (the MCP server restarts).
+
+## Setup on the user's machine
+
+- Extension loaded (Developer mode) and paired in Chrome, Edge and Brave.
+- MCP registered for Claude Code at user scope:
+  `claude mcp add --scope user sidekick -- node <path-to-sidekick>/bridge/server.js`
+- Antigravity MCP is configured in its MCP config file
+  (`sidekick` stdio server running `node <path-to-sidekick>/bridge/server.js`).
+- Other MCP clients use the same command, e.g.
+  `{"mcpServers":{"sidekick":{"command":"node","args":["<path-to-sidekick>/bridge/server.js"]}}}`.
+  Each bridge port serves one client; by default `bridge/server.js`
+  auto-picks the next free port in `17345–17354` (or use `--port` /
+  `SIDEKICK_PORT` and `--name` / `SIDEKICK_NAME`) so multiple agents can
+  run simultaneously without disturbing each other.
+- The Meta Ads login is in **Brave** (Chrome is not logged in to Meta).
+  The main ad account has a pending draft ("Review and publish (1)") - never touch it.
+
+## Done so far
+
+1. v0.1.0 built and tested (tools: open, look, act, read, find, table,
+   downloads, tabs, browsers, screenshot, ask_user, run_js, status).
+2. First real read-only task: Meta Ads Manager, ads, last 7 days. Data was
+   obtained (5 ads with delivery; total spend ₹3,599.20) but needed many
+   workaround calls and one manual scroll by the user.
+3. Commit `7d3b4cb` on main: `table` reads position-based div grids (Meta
+   Ads Manager style: only the header has role=row, rows/columns
+   virtualized); radio groups can be filled by label text; new fixture
+   `test/fixture/metagrid.html`.
+
+## Commit `3696e08` (passes `npm test`, 23/23)
+
+- `extension/background.js` `readGeoGrid`: resets the grid to top-left one
+  axis at a time (Meta's grid follows only the main direction of a wheel
+  event), sweeps sideways both ways if columns are still missing.
+- `extension/content.js` `geoCollect`: an empty duplicate cell no longer
+  overwrites text already read.
+- `test/fixture/metagrid.html` + `test/e2e.mjs`: fixture follows one wheel
+  axis per event, like Meta.
+- Docs: this file, AGENTS.md, progress.md notes.
+
+## Multi-agent / multi-port isolation (passes `npm test`, 23/23 + 4/4)
+
+- Multi-agent / multi-port isolation so any AI agent (Claude Code,
+  Antigravity, Codex, etc.) can work simultaneously on different sites in
+  different or shared browsers without colliding:
+  - `bridge/server.js`: auto-binds next free port in `17345–17354` when no
+    `--port` / `SIDEKICK_PORT` is given; supports `--port` and `--name` /
+    `SIDEKICK_NAME`; auto-detects client name from MCP `initialize`.
+  - `extension/background.js`: isolated per-port `sessions` (own
+    color-coded tab group, `currentTabId`, pause, notes, `ask_user`, call
+    queue, and `tabs list` isolation), adaptive port discovery across
+    `17345–17354`, and `withWindowActive` lock for parallel `table` /
+    `screenshot`.
+  - `extension/panel.*`: `#agents` pill switcher when 2+ agents connect,
+    plus **Settings → Ports** (`#portsForm` + Scan).
+  - `test/agents.mjs` + `package.json`: added 4-check multi-agent isolation
+    test to `npm test`.
+- Before testing in a live browser, reload the extension in
+  Brave/Chrome/Edge and reload MCP servers in Antigravity (or open a new
+  session).
+
+## Open problem (start here)
+
+Fixed in session 5: on the real Ads Manager (Brave) `table` now returns
+Delivery and Results. Meta's grid scrolls in an `overflow:hidden` div;
+`scrollLeft` works on it, the debugger wheel does not reach the page. The
+fallback is in `geoNativeScroll(axis, dir, amount, hiddenToo)` (content.js)
+and `scrollGrid` (background.js).
+
+Next:
+1. Only 11 of 44 campaigns were read: find why the vertical loop stops
+   (maybe the same hidden scroller is needed for the y axis).
+2. Plain `fill` types twice into WhatsApp Web's message box; `trusted: true`
+   works. Find the cause.
+3. `test/agents.mjs` is flaky (about 1 in 3 runs, also before session 6): find why.
+4. Project renamed to Sidekick (session 7): MCP id `sidekick`, slash command `/mcp__sidekick__browser`. Folder not renamed yet; user must re-register the MCP and reload the extension.
+
+## Memory (bridge v0.1.6)
+
+`memory` tool: notes per site/task in `~/.sidekick/memory` (per user, not in
+git). Read before working on Play Console, Meta Ads, GitHub, WhatsApp Web;
+save new learnings. Mass Estate Play setup is half done: see the note
+`play-console-new-app`.
+
+## Roadmap after that
+
+1. Make the daily Ads Manager report a saved one-command workflow.
+2. Small fixes: elapsed ms in tool replies; `tabs list` should mark which
+   tabs are in the Claude group; misleading `(row: "10")` hints on calendar
+   buttons; `act` scroll is vertical only; Brave sometimes connects late
+   (service worker asleep?); `open` with Meta's `date=` URL param is ignored
+   (Meta restores its saved range - use the date picker; the preset radio
+   applies at once).
+3. First read-only run on Google Play Console.
+4. **Recorder (planned, NOT started - do not start unasked).** A visible
+   opt-in "Record my work" mode in the side panel, installed on all company
+   PCs (staff are told it is on), recording only on adsmanager.facebook.com
+   and business.facebook.com: page, clicked control, field label + value;
+   never passwords/card/bank/ID/OTP values or page content like messages or
+   lead names. Logs saved per PC, tagged with person/PC name; a "Send log"
+   button saves to a shared folder. After a few days the AI turns logs into
+   a saved workflow for creating lead ads; publishing always stops for a
+   human to approve. This extends the "only Claude-group tabs" rule, so add
+   a matching rule to CLAUDE.md/AGENTS.md when it is built.

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Sidekick for Claude",
+  "version": "0.1.5",
+  "description": "Lets Claude Code work in your Chrome tabs, with a side panel to watch, pause and talk to it.",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "scripting",
+    "tabs",
+    "tabGroups",
+    "webNavigation",
+    "sidePanel",
+    "storage",
+    "alarms",
+    "notifications",
+    "debugger",
+    "downloads"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "background.js"},
+  "side_panel": {"default_path": "panel.html"},
+  "action": {
+    "default_title": "Sidekick - open the Claude panel",
+    "default_icon": {"16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png"}
+  },
+  "icons": {"16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png"}
+}

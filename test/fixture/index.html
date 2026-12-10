@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Demo Developer Console</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  nav { background: #f3f4f6; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  main { padding: 24px; max-width: 720px; }
+  .field { margin: 14px 0; }
+  .field > label, .label { display: block; font-weight: 600; margin-bottom: 4px; }
+  input[type=text], input[type=email], input[type=url], input[type=password], input[type=number], textarea, select { width: 100%; padding: 8px; box-sizing: border-box; }
+  .hint { color: #6b7280; font-size: 12px; }
+  .err { color: #dc2626; font-size: 12px; }
+  .combo { border: 1px solid #9ca3af; padding: 8px; cursor: pointer; border-radius: 4px; }
+  .overlay { position: absolute; background: white; border: 1px solid #9ca3af; box-shadow: 0 4px 12px rgba(0,0,0,.2); max-height: 220px; overflow: auto; }
+  .overlay [role=option] { padding: 6px 10px; cursor: pointer; }
+  .overlay [role=option]:hover { background: #fde68a; }
+  .choice { display: inline-flex; align-items: center; gap: 6px; margin-right: 18px; cursor: pointer; position: relative; }
+  .choice input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; left: 0; top: 0; cursor: pointer; }
+  .choice .box { width: 16px; height: 16px; border: 2px solid #374151; border-radius: 50%; display: inline-block; }
+  .choice.check .box { border-radius: 3px; }
+  .choice input:checked + .box { background: #2563eb; border-color: #2563eb; }
+  button.primary { background: #2563eb; color: white; border: 0; padding: 10px 18px; border-radius: 6px; font-weight: 600; }
+  button[disabled] { opacity: .5; }
+  .toast { position: fixed; bottom: 20px; left: 50%; background: #111; color: #fff; padding: 10px 16px; border-radius: 6px; }
+  .upload-btn { border: 1px dashed #6b7280; padding: 8px 12px; display: inline-block; cursor: pointer; }
+</style>
+</head>
+<body>
+<nav aria-label="Console navigation">
+  <a href="#/">Home</a><a href="#/apps">All apps</a><a href="#/policy">Policy</a><a href="#/reports">Reports</a>
+  <a href="#/settings">Settings</a><a href="#/users">Users and permissions</a><a href="#/payments">Payments profile</a>
+  <button type="button">Help</button><button type="button">Notifications</button>
+</nav>
+<main id="app"></main>
+<div id="toastHost" role="status" aria-live="polite"></div>
+
+<script>
+const state = window.__state = { step: 'create', name: '', lang: '', type: '', price: '', amount: '', declare1: false, declare2: false, email: '', created: null, saved: null, tags: [] };
+const LANGS = ['Afrikaans – af', 'Bengali – bn', 'English (United Kingdom) – en-GB', 'English (United States) – en-US', 'French – fr-FR', 'German – de-DE', 'Hindi – hi-IN', 'Japanese – ja-JP', 'Spanish (Spain) – es-ES', 'Tamil – ta-IN', 'Telugu – te-IN'];
+const CATEGORIES = ['Art & Design', 'Auto & Vehicles', 'Beauty', 'Books & Reference', 'Business', 'Comics', 'Communication', 'Dating', 'Education', 'Entertainment', 'Events', 'Finance', 'Food & Drink', 'Health & Fitness', 'House & Home', 'Lifestyle', 'Maps & Navigation', 'Medical', 'Music & Audio', 'News & Magazines', 'Parenting', 'Personalization', 'Photography', 'Productivity', 'Real Estate', 'Shopping', 'Social', 'Sports', 'Tools', 'Travel & Local', 'Weather'];
+const TAGS = ['Real estate listings', 'Real estate agents', 'Rental homes', 'Property management', 'Mortgage calculator'];
+const $ = s => document.querySelector(s);
+
+function toast(text) {
+  $('#toastHost').innerHTML = `<div class="toast">${text}</div>`;
+  setTimeout(() => ($('#toastHost').innerHTML = ''), 4000);
+}
+
+function renderCreate() {
+  $('#app').innerHTML = `
+  <h1>Create app</h1>
+  <p>Fill in the details below. You can change most of them later.</p>
+  <h2>App details</h2>
+  <div class="field">
+    <label for="appName">App name</label>
+    <input id="appName" type="text" maxlength="30" required aria-describedby="appNameHint">
+    <div id="appNameHint" class="hint">This is how your app will appear to users. Max 30 characters.</div>
+    <div id="appNameErr" class="err" hidden></div>
+  </div>
+  <div class="field">
+    <span id="langLabel" class="label">Default language</span>
+    <div id="lang" class="combo" role="combobox" tabindex="0" aria-labelledby="langLabel" aria-expanded="false" aria-controls="langList" aria-required="true">Select a language</div>
+  </div>
+  <div class="field">
+    <span class="label" id="typeLabel">App or game</span>
+    <div role="radiogroup" aria-labelledby="typeLabel" aria-required="true">
+      <label class="choice"><input type="radio" name="type" value="app"><span class="box"></span>App</label>
+      <label class="choice"><input type="radio" name="type" value="game"><span class="box"></span>Game</label>
+    </div>
+  </div>
+  <div class="field">
+    <fieldset style="border:0;padding:0;margin:0">
+      <legend class="label">Free or paid</legend>
+      <label class="choice"><input type="radio" name="price" value="free"><span class="box"></span>Free</label>
+      <label class="choice"><input type="radio" name="price" value="paid"><span class="box"></span>Paid</label>
+    </fieldset>
+  </div>
+  <div id="priceSlot"></div>
+  <div class="field">
+    <label for="email">Contact email</label>
+    <input id="email" type="email">
+  </div>
+  <h2>Declarations</h2>
+  <div class="field">
+    <label class="choice check"><input type="checkbox" id="d1"><span class="box"></span>Developer Program Policies: this app meets the policies</label>
+  </div>
+  <div class="field">
+    <label class="choice check"><input type="checkbox" id="d2"><span class="box"></span>US export laws: this app may be subject to US export laws</label>
+  </div>
+  <button id="create" class="primary" disabled>Create app</button>
+  <button id="cancel" type="button">Cancel</button>`;
+
+  const name = $('#appName');
+  name.addEventListener('input', e => { state.name = e.target.value; validate(); });
+  name.addEventListener('blur', () => {
+    const err = $('#appNameErr');
+    if (!name.value.trim()) { name.setAttribute('aria-invalid', 'true'); err.textContent = 'App name is required'; err.hidden = false; name.setAttribute('aria-describedby', 'appNameHint appNameErr'); }
+    else { name.removeAttribute('aria-invalid'); err.hidden = true; name.setAttribute('aria-describedby', 'appNameHint'); }
+  });
+  $('#email').addEventListener('input', e => { state.email = e.target.value; });
+  const lang = $('#lang');
+  lang.addEventListener('click', () => openLang(lang));
+  for (const r of document.querySelectorAll('input[name=type]')) r.addEventListener('change', e => { state.type = e.target.value; validate(); });
+  for (const r of document.querySelectorAll('input[name=price]')) r.addEventListener('change', e => { state.price = e.target.value; renderPrice(); validate(); });
+  $('#d1').addEventListener('change', e => { state.declare1 = e.target.checked; validate(); });
+  $('#d2').addEventListener('change', e => { state.declare2 = e.target.checked; validate(); });
+  $('#create').addEventListener('click', () => {
+    state.created = { ...state };
+    history.pushState({}, '', '#/listing');
+    state.step = 'listing';
+    render();
+  });
+}
+
+function renderPrice() {
+  $('#priceSlot').innerHTML = state.price === 'paid' ? `
+    <div class="field">
+      <label for="amount">Price (USD)</label>
+      <input id="amount" type="number" min="0.99" step="0.01">
+      <div role="alert" class="err">Paid apps need a payments profile before publishing.</div>
+    </div>` : '';
+  $('#amount')?.addEventListener('input', e => { state.amount = e.target.value; });
+}
+
+function openLang(anchor) {
+  if (document.getElementById('langList')) return closeLang();
+  const r = anchor.getBoundingClientRect();
+  const list = document.createElement('div');
+  list.id = 'langList';
+  list.className = 'overlay';
+  list.setAttribute('role', 'listbox');
+  list.style.cssText = `left:${r.left + scrollX}px;top:${r.bottom + scrollY}px;width:${r.width}px`;
+  list.innerHTML = LANGS.map(l => `<div role="option" aria-selected="${state.lang === l}">${l}</div>`).join('');
+  document.body.appendChild(list);
+  anchor.setAttribute('aria-expanded', 'true');
+  list.addEventListener('click', e => {
+    const o = e.target.closest('[role=option]');
+    if (!o) return;
+    state.lang = o.textContent;
+    anchor.textContent = o.textContent;
+    closeLang();
+    validate();
+  });
+}
+function closeLang() {
+  document.getElementById('langList')?.remove();
+  $('#lang')?.setAttribute('aria-expanded', 'false');
+}
+
+function validate() {
+  const ok = state.name.trim() && state.lang && state.type && state.price && state.declare1 && state.declare2;
+  $('#create').disabled = !ok;
+}
+
+function renderListing() {
+  $('#app').innerHTML = `
+  <h1>Main store listing</h1>
+  <h2>App details</h2>
+  <div class="field"><label for="short">Short description</label><input id="short" type="text" maxlength="80"></div>
+  <div class="field"><label for="full">Full description</label><textarea id="full" rows="5" maxlength="4000"></textarea></div>
+  <div class="field"><label for="cat">Category</label><select id="cat"><option value="">Select a category</option>${CATEGORIES.map(c => `<option>${c}</option>`).join('')}</select></div>
+  <div class="field"><label for="site">Website</label><input id="site" type="url"></div>
+  <div class="field">
+    <label for="tags">Tags</label>
+    <input id="tags" type="text" role="combobox" aria-autocomplete="list" aria-controls="tagList" aria-expanded="false" autocomplete="off">
+    <div id="tagList" role="listbox" class="overlay" hidden></div>
+    <div class="hint" id="tagsChosen"></div>
+  </div>
+  <div class="field">
+    <span class="label">App icon</span>
+    <label class="upload-btn">Upload icon<input id="icon" type="file" accept="image/png" hidden></label>
+    <span id="iconName" class="hint"></span>
+  </div>
+  <div class="field"><label for="pw">Account password (to confirm changes)</label><input id="pw" type="password"></div>
+  <button id="save" class="primary">Save</button>
+  <a href="page2.html" id="next">Continue to content rating</a>`;
+
+  const tags = $('#tags'), list = $('#tagList');
+  tags.addEventListener('input', () => {
+    const v = tags.value.toLowerCase();
+    const hits = v ? TAGS.filter(t => t.toLowerCase().includes(v)) : [];
+    list.innerHTML = hits.map(t => `<div role="option">${t}</div>`).join('');
+    list.hidden = !hits.length;
+    tags.setAttribute('aria-expanded', String(Boolean(hits.length)));
+  });
+  list.addEventListener('click', e => {
+    const o = e.target.closest('[role=option]');
+    if (!o) return;
+    state.tags.push(o.textContent);
+    $('#tagsChosen').textContent = 'Chosen: ' + state.tags.join(', ');
+    tags.value = '';
+    list.hidden = true;
+    tags.setAttribute('aria-expanded', 'false');
+  });
+  $('#icon').addEventListener('change', e => {
+    const f = e.target.files[0];
+    $('#iconName').textContent = f ? `${f.name} (${f.size} bytes)` : '';
+    state.icon = f ? {name: f.name, size: f.size, type: f.type} : null;
+  });
+  $('#save').addEventListener('click', () => {
+    setTimeout(() => {
+      state.saved = { short: $('#short').value, full: $('#full').value, cat: $('#cat').value, site: $('#site').value, tags: [...state.tags], icon: state.icon, pw: $('#pw').value.length };
+      toast('Changes saved');
+    }, 300);
+  });
+}
+
+function render() { closeLang(); state.step === 'listing' ? renderListing() : renderCreate(); }
+addEventListener('popstate', () => { state.step = location.hash === '#/listing' ? 'listing' : 'create'; render(); });
+render();
+</script>
+</body>
+</html>

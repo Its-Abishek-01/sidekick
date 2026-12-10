@@ -1,0 +1,387 @@
+// End-to-end test: real Chrome + the Sidekick extension + the bridge,
+// driven through an MCP client exactly like Claude Code drives it.
+//   node test/e2e.mjs            (headless)
+//   HEADFUL=1 node test/e2e.mjs  (watch it)
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import puppeteer from 'puppeteer-core';
+
+const root = path.resolve(import.meta.dirname, '..');
+const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PORT = 17399;
+const CODE = 'TEST-CODE';
+
+// --------------------------------------------------------------- fixture --
+const fixtureDir = path.join(root, 'test/fixture');
+const server = http.createServer((req, res) => {
+  const p = path.join(fixtureDir, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html');
+  if (!p.startsWith(fixtureDir) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) {
+    res.writeHead(404).end('not found');
+    return;
+  }
+  res.writeHead(200, {'content-type': p.endsWith('.html') ? 'text/html' : 'application/octet-stream'}).end(fs.readFileSync(p));
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+
+// ---------------------------------------------------------------- bridge --
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sidekick-test-'));
+fs.writeFileSync(path.join(home, 'pairing-code'), CODE);
+const client = new Client({name: 'e2e', version: '1'});
+await client.connect(
+  new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(root, 'bridge/server.js')],
+    env: {...process.env, SIDEKICK_HOME: home, SIDEKICK_PORT: String(PORT)},
+    stderr: 'inherit',
+  }),
+);
+
+// ---------------------------------------------------------------- chrome --
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: !process.env.HEADFUL,
+  pipe: true,
+  enableExtensions: [path.join(root, 'extension')],
+  userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'sidekick-chrome-')),
+  args: ['--no-first-run', '--no-default-browser-check', '--window-size=1280,900'],
+  defaultViewport: null,
+});
+const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidekick-dl-'));
+await (await browser.target().createCDPSession()).send('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: dlDir});
+const swTarget = await browser.waitForTarget(t => t.type() === 'service_worker' && t.url().endsWith('/background.js'), {timeout: 15000});
+const extId = new URL(swTarget.url()).host;
+const sw = await swTarget.worker();
+await sw.evaluate(port => chrome.storage.local.set({port}), PORT);
+
+// Pair through the real side panel UI (opened as a tab).
+const panel = await browser.newPage();
+await panel.goto(`chrome-extension://${extId}/panel.html`);
+await panel.waitForSelector('#code', {visible: true});
+await panel.type('#code', CODE);
+await panel.click('#pairForm button');
+await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('connected to'), {timeout: 10000});
+
+// --------------------------------------------------------------- helpers --
+const timings = [];
+let calls = 0;
+async function tool(name, args = {}, label = name) {
+  const t0 = performance.now();
+  const r = await client.callTool({name, arguments: args}, undefined, {timeout: 600000});
+  const ms = Math.round(performance.now() - t0);
+  calls++;
+  const text = r.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+  timings.push({label, ms, chars: text.length});
+  if (process.env.VERBOSE) console.log(`\n=== ${label} (${ms} ms) ===\n${text}`);
+  return {text, isError: r.isError, content: r.content};
+}
+const refFor = (text, re) => {
+  const line = text.split('\n').find(l => re.test(l));
+  assert.ok(line, `no line matching ${re} in:\n${text}`);
+  return line.split(' ')[0];
+};
+async function claudePage(urlPart) {
+  for (let i = 0; i < 50; i++) {
+    const p = (await browser.pages()).find(pg => pg.url().includes(urlPart));
+    if (p) return p;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error('page not found: ' + urlPart);
+}
+const results = [];
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push(['PASS', name]);
+  } catch (e) {
+    results.push(['FAIL', name, e.message.split('\n').slice(0, 6).join('\n')]);
+  }
+}
+
+// ----------------------------------------------------------------- tests --
+let look;
+await check('status shows connected', async () => {
+  const r = await tool('status');
+  assert.match(r.text, /1 browser connected:\n- Chrome/);
+});
+
+await check('open + compact view of a multi-step form', async () => {
+  look = await tool('open', {url: `${BASE}/index.html`}, 'open page');
+  assert.match(look.text, /textbox "App name" \* = "" \[max 30\] — This is how/);
+  assert.match(look.text, /combobox "Default language" \* = "Select a language"/);
+  assert.match(look.text, /radio-group "App or game" \* = "" options: App \| Game/);
+  assert.match(look.text, /radio-group "Free or paid" = "" options: Free \| Paid/);
+  assert.match(look.text, /checkbox "Developer Program Policies/);
+  assert.match(look.text, /button "Create app" \(disabled\)/);
+  assert.match(look.text, /elements outside the main content/);
+});
+
+let r1;
+await check('batch: fill name, custom dropdown, radios, email, checkboxes in ONE call', async () => {
+  const t = look.text;
+  r1 = await tool(
+    'act',
+    {
+      steps: [
+        {do: 'fill', ref: refFor(t, /"App name"/), value: 'Valam Properties'},
+        {do: 'fill', ref: refFor(t, /"Default language"/), value: 'English (United States)'},
+        {do: 'fill', ref: refFor(t, /"App or game"/), value: 'App'},
+        {do: 'fill', ref: refFor(t, /"Free or paid"/), value: 'Paid'},
+        {do: 'fill', ref: refFor(t, /"Contact email"/), value: 'hello@example.com'},
+        {do: 'check', ref: refFor(t, /Developer Program/)},
+        {do: 'check', text: 'US export laws: this app may be subject to US export laws'},
+      ],
+    },
+    'act: 7 form steps',
+  );
+  assert.ok(!r1.isError, r1.text);
+  assert.match(r1.text, /New:\n.*textbox\(number\) "Price \(USD\)"/s);
+  assert.match(r1.text, /Paid apps need a payments profile/);
+  const page = await claudePage('index.html');
+  const s = await page.evaluate(() => window.__state);
+  assert.equal(s.name, 'Valam Properties');
+  assert.equal(s.lang, 'English (United States) – en-US');
+  assert.equal(s.type, 'app');
+  assert.equal(s.price, 'paid');
+  assert.equal(s.email, 'hello@example.com');
+  assert.ok(s.declare1 && s.declare2);
+});
+
+let r2;
+await check('fill a field that appeared + click Create (SPA route change)', async () => {
+  r2 = await tool('act', {steps: [{do: 'fill', ref: refFor(r1.text, /"Price \(USD\)"/), value: '4.99'}, {do: 'click', text: 'Create app'}]}, 'act: price + create');
+  assert.ok(!r2.isError, r2.text);
+  assert.match(r2.text, /#\/listing/);
+  assert.match(r2.text, /"Short description"/);
+  const page = await claudePage('index.html');
+  assert.equal((await page.evaluate(() => window.__state.created)).amount, '4.99');
+});
+
+const iconPath = path.join(root, 'extension/icons/128.png');
+let r3;
+await check('listing page: text, long text, select, autocomplete, upload, sensitive skip, save, wait', async () => {
+  const t = r2.text;
+  const long = 'Find homes, plots and rental properties near you. '.repeat(30).trim();
+  r3 = await tool(
+    'act',
+    {
+      steps: [
+        {do: 'fill', ref: refFor(t, /"Short description"/), value: 'Buy, sell and rent properties easily'},
+        {do: 'fill', ref: refFor(t, /"Full description"/), value: long},
+        {do: 'fill', ref: refFor(t, /"Category"/), value: 'business'},
+        {do: 'fill', ref: refFor(t, /"Website"/), value: 'https://example.com'},
+        {do: 'fill', ref: refFor(t, /"Tags"/), value: 'Real estate agents'},
+        {do: 'upload', ref: refFor(t, /file "/), path: iconPath},
+        {do: 'fill', ref: refFor(t, /"Account password/), value: 'should-not-type'},
+        {do: 'click', text: 'Save'},
+        {do: 'wait', until: 'Changes saved'},
+      ],
+    },
+    'act: 9 listing steps',
+  );
+  assert.match(r3.text, /🔒 7\. .*sensitive/);
+  assert.match(r3.text, /✓ 9\. waited for "Changes saved"/);
+  const page = await claudePage('index.html');
+  const saved = await page.evaluate(() => window.__state.saved);
+  assert.equal(saved.short, 'Buy, sell and rent properties easily');
+  assert.equal(saved.full, long);
+  assert.equal(saved.cat, 'Business');
+  assert.equal(saved.site, 'https://example.com');
+  assert.deepEqual(saved.tags, ['Real estate agents']);
+  assert.equal(saved.icon.name, '128.png');
+  assert.ok(saved.icon.size > 100);
+  assert.equal(saved.pw, 0, 'password must stay empty');
+});
+
+await check('look marks sensitive fields', async () => {
+  const r = await tool('look', {}, 'look');
+  assert.match(r.text, /password "Account password.*\[user fills\]/);
+});
+
+await check('read + find', async () => {
+  const r = await tool('read', {}, 'read');
+  assert.match(r.text, /Main store listing/);
+  const f = await tool('find', {query: 'content rating'}, 'find');
+  assert.match(f.text, /link "Continue to content rating"/);
+});
+
+let r4;
+await check('full page load, then modal dialog handling', async () => {
+  r4 = await tool('act', {steps: [{do: 'click', text: 'Continue to content rating'}]}, 'act: navigate');
+  assert.match(r4.text, /page2\.html/);
+  assert.match(r4.text, /# Content rating/);
+  const r5 = await tool('act', {steps: [{do: 'check', text: 'The app contains violence'}, {do: 'click', text: 'Start questionnaire'}]}, 'act: check + open modal');
+  assert.match(r5.text, /Modal \[dialog "Start questionnaire\?"\] opened/);
+  const lk = await tool('look', {}, 'look (modal)');
+  assert.match(lk.text, /A modal dialog is open/);
+  assert.doesNotMatch(lk.text, /Users can share/);
+  await tool('act', {steps: [{do: 'click', text: 'Start', role: 'button'}]}, 'act: confirm modal');
+  const page = await claudePage('page2.html');
+  assert.equal(await page.evaluate(() => window.__started), true);
+});
+
+await check('new tab from a Claude tab joins the group and becomes current', async () => {
+  const r = await tool('act', {steps: [{do: 'click', text: 'Open help in a new tab'}]}, 'act: new tab');
+  assert.match(r.text, /A new tab opened/);
+  const l = await tool('tabs', {action: 'list'}, 'tabs list');
+  assert.equal(l.text.split('\n').filter(x => /^\d+/.test(x)).length, 2);
+  assert.match(l.text, /\(current\): Demo Developer Console/);
+});
+
+await check('screenshot', async () => {
+  const r = await tool('screenshot', {}, 'screenshot');
+  const img = r.content.find(c => c.type === 'image');
+  assert.ok(img && img.data.length > 1000);
+});
+
+await check('side panel note reaches Claude on the next call', async () => {
+  await panel.bringToFront();
+  await panel.type('#note', 'Use the company email, not my personal one');
+  await panel.keyboard.press('Enter');
+  const r = await tool('look', {max: 5}, 'look + note');
+  assert.match(r.text, /NOTE FROM THE USER.*company email/s);
+  const r2b = await tool('look', {max: 5}, 'look');
+  assert.doesNotMatch(r2b.text, /NOTE FROM THE USER/);
+});
+
+await check('pause blocks Claude until resumed', async () => {
+  await panel.click('#pause');
+  const t0 = performance.now();
+  const pending = tool('look', {max: 3}, 'look while paused');
+  await new Promise(r => setTimeout(r, 1000));
+  await panel.click('#pause');
+  await pending;
+  assert.ok(performance.now() - t0 >= 900);
+});
+
+await check('ask_user waits for the user in the panel', async () => {
+  const pending = tool('ask_user', {message: 'Please sign in, then click Done', timeoutSec: 30}, 'ask_user');
+  await panel.waitForSelector('#ask:not([hidden])');
+  await panel.type('#askReply', 'signed in');
+  await panel.click('#askForm button');
+  const r = await pending;
+  assert.match(r.text, /The user answered: signed in/);
+});
+
+await check('run_js', async () => {
+  const r = await tool('run_js', {code: 'return document.title + " / " + location.hash'}, 'run_js');
+  assert.match(r.text, /Demo Developer Console/);
+  const r2 = await tool('run_js', {code: 'await Promise.resolve(6 * 7)'}, 'run_js (top-level await)');
+  assert.equal(r2.text, '42');
+});
+
+await check('errors are actionable', async () => {
+  const r = await tool('act', {steps: [{do: 'click', text: 'Publish to production'}]}, 'act: missing element');
+  assert.ok(r.isError);
+  assert.match(r.text, /No element with text "Publish to production"/);
+});
+
+let adsLook;
+await check('look lists tables, and row context for row buttons', async () => {
+  adsLook = await tool('open', {url: `${BASE}/ads.html`}, 'open ads report');
+  assert.match(adsLook.text, /table "Account summary" \(3 rows shown; columns: Metric \| Last 7 days\)/);
+  assert.match(adsLook.text, /table "Ads table" \(\d+ rows shown of 300; columns: Off\/On \| Ad name \| Delivery \| Results/);
+  assert.match(adsLook.text, /switch "On\/Off" = "on" \(row: "Ad 002 - Plot lead form"\)/);
+});
+
+await check('table: virtualized grid, all 300 rows, chosen columns', async () => {
+  const r = await tool('table', {text: 'Ads table', columns: ['Ad name', 'Results', 'Amount spent']}, 'table: 300-row grid');
+  assert.match(r.text, /: 300 rows/);
+  const lines = r.text.split('\n');
+  assert.equal(lines[1], 'Ad name\tResults\tAmount spent');
+  const page = await claudePage('ads.html');
+  const ads = await page.evaluate(() => window.__ads);
+  assert.equal(lines[2], `${ads[0].name}\t${ads[0].results}\t${ads[0].spent}`);
+  assert.equal(lines[301], `${ads[299].name}\t${ads[299].results}\t${ads[299].spent}`);
+});
+
+await check('table: filter finds one ad', async () => {
+  const r = await tool('table', {text: 'Ads table', filter: 'diwali', columns: ['Ad name', 'Delivery', 'Results', 'Cost per result', 'CTR']}, 'table: filter');
+  assert.match(r.text, /1 row matching "diwali" \(of 300\)/);
+  assert.match(r.text, /Valam Diwali Plots - Trichy\tActive\t\d+\t₹/);
+});
+
+await check('table: saveTo CSV', async () => {
+  const file = path.join(dlDir, 'saved', 'ads.csv');
+  const r = await tool('table', {text: 'Ads table', saveTo: file}, 'table: save CSV');
+  assert.match(r.text, /Saved 300 rows x 7 columns/);
+  const csv = fs.readFileSync(file, 'utf8').trim().split('\r\n');
+  assert.equal(csv.length, 301);
+  assert.match(csv[0], /Off\/On,Ad name,Delivery,Results,Cost per result,Amount spent,CTR/);
+});
+
+await check('table: normal HTML table', async () => {
+  const r = await tool('table', {text: 'Account summary'}, 'table: html table');
+  assert.match(r.text, /Metric\tLast 7 days\nAmount spent\t₹42,350\nLeads\t1,284\nCost per lead\t₹32\.98/);
+});
+
+await check('downloads: export in one act, then read the file', async () => {
+  const r = await tool('act', {steps: [{do: 'click', text: 'Export CSV'}, {do: 'wait', download: true}]}, 'act: export + wait download');
+  assert.ok(!r.isError, r.text);
+  assert.match(r.text, /✓ 2\. download \d+: downloaded .*ads-report\.csv/);
+  const d = await tool('downloads', {action: 'read'}, 'downloads read');
+  assert.match(d.text, /Ad name,Results,Amount spent/);
+  assert.match(d.text, /Valam Diwali Plots - Trichy/);
+  const l = await tool('downloads', {action: 'list'}, 'downloads list');
+  assert.match(l.text, /ads-report\.csv/);
+});
+
+await check('table: div grid like Meta Ads Manager (rows + columns virtualized, trusted wheel only)', async () => {
+  const o = await tool('open', {url: `${BASE}/metagrid.html`}, 'open meta-like grid');
+  assert.match(o.text, /table "Ads" \(grid; columns: Ad \| Delivery \| Results \| Cost per result \| Budget \| Amount spent/);
+  const page = await claudePage('metagrid.html');
+  // Leave the grid scrolled somewhere in the middle, like a user would.
+  const box = await page.$eval('#grid', e => {
+    const r = e.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  });
+  await page.mouse.move(box.x, box.y);
+  await page.mouse.wheel({deltaX: 500});
+  await page.waitForFunction(() => window.__scroll().sx > 0);
+  await page.mouse.wheel({deltaY: 400});
+  await page.waitForFunction(() => window.__scroll().sy > 0);
+  const data = await page.evaluate(() => window.__data);
+  const row = d => [d['Ad'], d['Results'].replace(/\n/g, ' '), d['Amount spent'], d['Ad set name']].join('\t');
+
+  const r = await tool('table', {text: 'Amount spent', columns: ['Ad', 'Results', 'Amount spent', 'Ad set name']}, 'table: meta-like grid, 4 columns');
+  assert.match(r.text, /: 60 rows\n/);
+  const lines = r.text.split('\n');
+  assert.equal(lines[1], 'Ad\tResults\tAmount spent\tAd set name');
+  assert.equal(lines[2], row(data[0]));
+  assert.equal(lines[61], row(data[59]));
+
+  const all = await tool('table', {text: 'Amount spent'}, 'table: meta-like grid, all columns');
+  assert.match(all.text, /: 60 rows\n/);
+  const al = all.text.split('\n');
+  assert.equal(al[1], 'Ad\tDelivery\tResults\tCost per result\tBudget\tAmount spent\tImpressions\tReach\tEnds\tBid strategy\tAd set name');
+  assert.equal(al[31].split('\t')[7], data[29]['Reach']);
+});
+
+await check('act: fill a radio group by its label text', async () => {
+  await tool('open', {url: `${BASE}/index.html`}, 'open form again');
+  const r = await tool('act', {steps: [{do: 'fill', text: 'App or game', value: 'Game'}]}, 'act: radio group by text');
+  assert.ok(!r.isError, r.text);
+  assert.match(r.text, /chose "Game"/);
+  const pages = (await browser.pages()).filter(p => p.url().includes('index.html'));
+  assert.equal(await pages[pages.length - 1].evaluate(() => window.__state.type), 'game');
+});
+
+// --------------------------------------------------------------- report --
+console.log('\nResults');
+for (const [s, n, e] of results) console.log(`${s === 'PASS' ? '✓' : '✗'} ${n}${e ? '\n    ' + e.replace(/\n/g, '\n    ') : ''}`);
+console.log('\nTimings (MCP round trip incl. browser work)');
+for (const t of timings) console.log(`${String(t.ms).padStart(6)} ms  ${String(t.chars).padStart(5)} chars  ${t.label}`);
+const total = timings.reduce((a, t) => a + t.ms, 0);
+console.log(`\n${calls} calls, ${total} ms total browser-side time`);
+
+await client.close();
+await browser.close();
+server.close();
+process.exit(results.some(r => r[0] === 'FAIL') ? 1 : 0);

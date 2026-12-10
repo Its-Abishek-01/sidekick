@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sidekick</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <div class="title">
+      <span id="dot" class="dot"></span>
+      <strong id="name">Sidekick</strong>
+      <span id="conn" class="muted">…</span>
+    </div>
+    <button id="pause" class="btn">Pause</button>
+  </header>
+
+  <section id="agents" class="agents" hidden></section>
+
+  <section id="pairing" hidden>
+    <p>Pair with Sidekick. Ask your AI agent for the pairing code (or run <code>npm run pair</code> in the Sidekick project folder).</p>
+    <form id="pairForm">
+      <input id="code" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false" maxlength="12">
+      <button class="btn primary" type="submit">Pair</button>
+    </form>
+    <p id="pairError" class="error" hidden>That code was rejected. Check it and try again.</p>
+  </section>
+
+  <section id="where" class="where" hidden>
+    <span id="whereText"></span>
+    <button id="use" class="btn small primary" hidden>Use this browser</button>
+  </section>
+
+  <div id="activity" class="activity">Idle</div>
+
+  <section id="ask" class="ask" hidden>
+    <div id="askTitle" class="askTitle">Claude needs you</div>
+    <div id="askMsg" class="askMsg"></div>
+    <form id="askForm">
+      <textarea id="askReply" rows="2" placeholder="Reply (optional), then Done"></textarea>
+      <button class="btn primary" type="submit">Done</button>
+    </form>
+  </section>
+
+  <main id="log" class="log" aria-live="polite"></main>
+
+  <footer>
+    <div class="row">
+      <button id="share" class="btn small" title="Add this tab to the Claude tab group so Claude can work in it">Let Claude use this tab</button>
+      <button id="clear" class="btn small ghost">Clear log</button>
+    </div>
+    <form id="noteForm">
+      <textarea id="note" rows="2" placeholder="Tell Claude something… (Enter to send)"></textarea>
+      <button class="btn primary" type="submit">Send</button>
+    </form>
+    <div id="pending" class="muted small"></div>
+    <details id="settings">
+      <summary class="muted small">Settings</summary>
+      <form id="labelForm">
+        <input id="label" placeholder="Name this browser, e.g. Chrome - work" maxlength="40">
+        <button class="btn small" type="submit">Save</button>
+      </form>
+      <form id="repairForm">
+        <input id="recode" placeholder="New pairing code" autocomplete="off" maxlength="12">
+        <button class="btn small" type="submit">Pair</button>
+      </form>
+      <form id="portsForm">
+        <input id="ports" placeholder="Ports (auto 17345-17354), e.g. 17345, 17346" autocomplete="off" spellcheck="false">
+        <button class="btn small" type="submit">Save</button>
+        <button id="scanPorts" class="btn small ghost" type="button" title="Scan for running agents">Scan</button>
+      </form>
+    </details>
+  </footer>
+  <script src="panel.js"></script>
+</body>
+</html>

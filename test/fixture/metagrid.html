@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ads - Grid like Meta Ads Manager</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; }
+  /* Only the header is role=row; data rows are plain divs. Rows AND columns
+     are virtualized, and the grid scrolls only on real (trusted) wheel input,
+     the way Meta Ads Manager behaves. */
+  #grid { position: relative; width: 760px; height: 340px; border: 1px solid #ccc; overflow: clip; }
+  .hdr, .body { position: absolute; left: 0; right: 0; overflow: clip; }
+  .hdr { top: 0; height: 40px; background: #f3f4f6; font-weight: 600; }
+  .body { top: 40px; bottom: 0; }
+  .fixed, .scroll { position: absolute; top: 0; bottom: 0; overflow: clip; }
+  .fixed { left: 0; width: 220px; background: #fff; z-index: 1; }
+  .scroll { left: 220px; right: 0; }
+  .c { position: absolute; top: 0; height: 100%; padding: 0 6px; box-sizing: border-box; white-space: nowrap; overflow: hidden; font-size: 13px; }
+  .r { position: absolute; left: 0; right: 0; height: 36px; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ads</h1>
+  <div id="grid" role="table">
+    <div class="hdr" role="row"><div class="fixed" id="hf"></div><div class="scroll" id="hs"></div></div>
+    <div class="body"><div class="fixed" id="bf"></div><div class="scroll" id="bs"></div></div>
+  </div>
+</main>
+<script>
+  const FIXED = [{t: 'Ad', w: 220}];
+  const COLS = ['Delivery', 'Results', 'Cost per result', 'Budget', 'Amount spent', 'Impressions', 'Reach', 'Ends', 'Bid strategy', 'Ad set name'];
+  const W = 140, RH = 36, N = 60;
+  const data = Array.from({length: N}, (_, i) => {
+    const results = i % 7 === 3 ? 0 : i * 3 + 2;
+    const spent = 100 + i * 13.5;
+    return {
+      'Ad': `Ad ${i + 1} - ${['Diwali', 'Cargo', 'Borewell', 'Leads'][i % 4]}`,
+      'Delivery': i % 5 === 0 ? 'Off' : 'Active',
+      'Results': results ? `${results}\nMessaging conversations started` : '—',
+      'Cost per result': results ? `₹${(spent / results).toFixed(2)}` : '—',
+      'Budget': `₹${100 + i}.00`,
+      'Amount spent': `₹${spent.toFixed(2)}`,
+      'Impressions': String(1000 + i * 37),
+      'Reach': String(800 + i * 29),
+      'Ends': 'Ongoing',
+      'Bid strategy': 'Highest volume',
+      'Ad set name': `Set ${Math.floor(i / 3) + 1}`,
+    };
+  });
+  let sx = 0, sy = 0;
+  const hf = document.getElementById('hf'), hs = document.getElementById('hs');
+  const bf = document.getElementById('bf'), bs = document.getElementById('bs');
+  const viewW = () => bs.clientWidth, viewH = () => bs.clientHeight;
+  const maxX = () => COLS.length * W - viewW(), maxY = () => N * RH - viewH();
+  function cell(text, left, width, header) {
+    const span = document.createElement('span');
+    span.style.display = 'contents';
+    const d = document.createElement('div');
+    d.className = 'c';
+    if (header) d.setAttribute('role', 'columnheader');
+    d.style.left = left + 'px';
+    d.style.width = width + 'px';
+    d.style.lineHeight = header ? '20px' : '36px';
+    d.innerText = text;
+    span.appendChild(d);
+    return span;
+  }
+  function render() {
+    hf.replaceChildren(cell('Ad', 0, 220, true));
+    // Header: every column, shifted by the scroll offset.
+    hs.replaceChildren(...COLS.map((c, j) => cell(c + (c === 'Budget' ? '\nAd set' : ''), j * W - sx, W, true)));
+    const first = Math.floor(sy / RH), last = Math.min(N - 1, Math.floor((sy + viewH()) / RH));
+    const c0 = Math.floor(sx / W), c1 = Math.min(COLS.length - 1, Math.floor((sx + viewW() - 1) / W));
+    const fr = [], sr = [];
+    for (let i = first; i <= last; i++) {
+      const top = i * RH - sy;
+      const a = document.createElement('div'); a.className = 'r'; a.style.top = top + 'px';
+      a.appendChild(cell(data[i]['Ad'], 0, 220));
+      fr.push(a);
+      const b = document.createElement('div'); b.className = 'r'; b.style.top = top + 'px';
+      for (let j = c0; j <= c1; j++) b.appendChild(cell(data[i][COLS[j]], j * W - sx, W));
+      sr.push(b);
+    }
+    bf.replaceChildren(...fr);
+    bs.replaceChildren(...sr);
+  }
+  document.getElementById('grid').addEventListener('wheel', e => {
+    e.preventDefault();
+    if (!e.isTrusted) return; // like Meta: synthetic wheel events do nothing
+    const dx = e.deltaX || (e.shiftKey ? e.deltaY : 0), dy = e.shiftKey ? 0 : e.deltaY;
+    // Like Meta's grid: a wheel event moves only along its main direction.
+    if (Math.abs(dx) > Math.abs(dy)) sx = Math.max(0, Math.min(maxX(), sx + dx));
+    else sy = Math.max(0, Math.min(maxY(), sy + dy));
+    requestAnimationFrame(render);
+  }, {passive: false});
+  render();
+  window.__data = data;
+  window.__scroll = () => ({sx, sy});
+</script>
+</body>
+</html>

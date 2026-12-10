@@ -1,0 +1,201 @@
+# Sidekick - goals, progress, roadmap
+
+## What we are trying to achieve
+
+The maintainer wants Claude Code to do real web work in his own browsers, quickly,
+while he watches: for example filling the long Google Play Console "create
+app" forms, reading Meta Ads Manager performance reports, exporting data,
+uploading files. His words: speed matters most - "if taking too slow then I
+can do it myself".
+
+Requirements, in his order:
+1. **Fast.** Few round trips, small replies, no fixed sleeps.
+2. **Works in his real, logged-in browsers** (Chrome, Edge, Brave), started
+   by Claude Code, not a separate automation browser.
+3. **A small panel nearby** to see what Claude does, pause it, and send it
+   notes or warnings.
+4. **Many kinds of tasks**, not only forms: navigation, reports, tables,
+   downloads, uploads, multi-tab work.
+5. **Several browsers at once**, and Claude must always know which one it is
+   working in.
+
+Agreed limits (keep them):
+- Never fill passwords, card/bank numbers, government/tax IDs, OTP codes.
+- No CAPTCHA solving or bot-detection workarounds; no payments.
+- Claude confirms in chat before Submit / Pay / Delete / Publish and before
+  sending any message (show exact text and recipient first).
+- Identity/bank document uploads stay manual.
+- No bulk messaging leads via WhatsApp Web (ban risk; suggest the WhatsApp
+  Business API instead).
+
+## Status (2026-12-10)
+
+**Working, tested, committed.** v0.1.0.
+
+- Bridge + extension + side panel built; tools: `open, look, act, read,
+  find, table, downloads, tabs, browsers, screenshot, ask_user, run_js,
+  status`.
+- Multi-browser: Chrome, Edge and Brave connected together, each
+  identified, shared pause/notes per agent, "Use this browser" button, rename.
+- Multi-agent / multi-port: bridges auto-bind `17345–17354` (or `--port <N>` /
+  `--name <label>`), auto-detect client name from MCP `initialize`, and the
+  extension isolates each agent in its own color-coded tab group, current
+  tab, pause, notes, and `ask_user` (`test/agents.mjs`, 4/4 pass).
+- `npm test`: 23/23 (`test/e2e.mjs`) + 4/4 (`test/agents.mjs`) pass in
+  headless Chrome (~32 s), incl. a Meta-Ads-Manager-like div grid, radio
+  group fill by label text, and simultaneous two-agent isolation.
+  `node test/multi.mjs`: 10/10 pass with real Chrome + Edge + Brave.
+- Installed on the user's machine: extension loaded and paired in Chrome,
+  Edge and Brave; MCP registered for Claude Code (`claude mcp add --scope user`)
+  and Antigravity (`Antigravity's MCP config file`).
+
+Measured speed (fixtures, MCP round trip incl. browser work):
+
+| Action | Time |
+|---|---|
+| open + page view | ~370 ms |
+| look | ~4 ms |
+| act, 7-step form (fill, custom dropdown, radios, checkboxes) | ~390 ms |
+| act, 9 steps incl. upload + save + wait for toast | ~640 ms |
+| table, 300-row virtualized grid | ~3.7 s |
+| table, Meta-like div grid, 60 rows x 11 columns, both directions | ~2.9 s |
+| export button + wait for download + read CSV | ~0.6 s |
+| Real Wikipedia page look | ~50 ms |
+
+## Not yet tried on real sites
+
+- Google Play Console, WhatsApp Web (the target tasks). Meta Ads Manager:
+  first read-only run done 2026-12-10, see session log - works, with gaps.
+- `trusted: true` input on real sites.
+- The side panel docked in a real window over a long task.
+
+Expect small fixes on first contact with heavy real apps (very large DOMs,
+unusual custom widgets, iframes).
+
+## Known gaps
+
+- A JavaScript `alert`/`confirm`/`prompt` freezes the page script until the
+  user closes it (calls time out with a hint).
+- If the browser asks "where to save" for each download, the user must
+  answer the Save window.
+- `trusted` input works in the main frame only, not inside iframes.
+- Page view is capped (default 150 elements); very long pages need
+  `look {scope}` or `find`.
+- Meta Ads Manager grid in Brave: the debugger mouse wheel never reaches the
+  page (not understood yet), so sideways scrolling falls back to setting
+  `scrollLeft` on Meta's overflow:hidden column box (see session log 5).
+  Only the first screen of campaigns (11 of 44) was read in the real check:
+  find out why the vertical loop stopped.
+- `act` `scroll` is still vertical only and synthetic (the debugger wheel
+  is used only inside `table`).
+- Tool replies carry no timing, so per-step speed on real sites is not
+  measured.
+- `look` adds misleading `(row: "10")` hints to calendar day buttons.
+- `tabs list` does not say which tab is in the Claude group and which is
+  only the user's active tab.
+
+## Roadmap / ideas
+
+1. First real read-only runs (Ads Manager report, Play Console dashboard);
+   fix whatever breaks.
+2. Saved workflows: turn a task that works (e.g. daily ads report) into a
+   reusable command / skill with fixed steps, faster next time.
+3. Handle native `alert/confirm` dialogs via `chrome.debugger`
+   (`Page.javascriptDialogOpening`) and report them to Claude.
+4. Trusted input inside iframes (debugger sessions per frame target).
+5. Optional: publish the extension privately (Chrome Web Store unlisted) so
+   it does not need Developer mode.
+
+## Session log
+
+- **2026-12-10** - Built Sidekick from scratch after reviewing
+  `chrome-devtools-mcp` (scored 8.5/10, too slow for this use). Route A
+  chosen: extension + side panel + local MCP bridge. Added page view, batched
+  act with change diff, uploads, tables (incl. virtualized grids), downloads,
+  ask_user, pause/notes, then multi-browser support. Wrote e2e + multi
+  tests. Git repo initialised. User loaded and paired the extension in
+  Chrome, Edge, Brave; registered the MCP server. Wrote CLAUDE.md and docs.
+  Next: first real task in a new session.
+- **2026-12-10 (2)** - First real read-only task: Meta Ads Manager, ads,
+  last 7 days. `status` showed only Chrome + Edge at first; Brave connected
+  a minute later. Chrome was not logged in to Meta (`ask_user` worked, user
+  answered in the panel); task moved to Brave, where the user opened the
+  ad account tab themselves. `open` ignored `date=last_7d`
+  (Meta restores its saved range), changed via the date picker (preset
+  radio applies at once, no Update click needed). "Had delivery" quick view
+  also opens Meta's view editor, which narrows the grid; closed without
+  saving. Got 5 ads with Results / Cost per result via `run_js` (since
+  `table` saw 0 rows) and Amount spent only after the user scrolled the grid
+  sideways. Nothing changed or submitted (an existing draft, "Review and
+  publish (1)", was left alone). Roughly 25 tool calls; most of that was
+  working around the grid. Fixes to do next: teach `table` Meta's
+  fixed-data-table (div rows, x-matched cells, horizontal + vertical
+  virtualization), add trusted horizontal scroll, fix the radio-by-text fill
+  bug, and report elapsed ms in replies.
+- **2026-12-10 (3)** - Fixed what the Ads Manager run found. `table` now
+  reads position-based div grids (cells matched to header boxes, rows by
+  top edge), scrolls them to top-left first, then down and sideways with a
+  real debugger mouse wheel when the grid has no scrollbar of its own, and
+  only sweeps as far as the requested `columns`. `look` shows such grids as
+  `table "..." (grid; columns: ...)`. Radio groups can be filled by their
+  label text (findByText now matches the group name), and `fill` on a
+  non-field gives a clear error instead of "Illegal invocation". New fixture
+  `test/fixture/metagrid.html` (ignores synthetic wheel, like Meta); 23/23
+  pass. Next: re-run the real Ads Manager report with
+  `table {columns: [Ad, Results, Cost per result, Amount spent]}` (reload the
+  extension in each browser first).
+- **2026-12-10 (4)** - Added multi-agent / multi-port isolation. Bridges
+  auto-bind the next free port in `17345–17354` (or `--port` / `--name`,
+  auto-detecting client name from MCP `initialize`). Extension runs isolated
+  per-port sessions with separate color-coded tab groups, `currentTabId`,
+  pause, notes, `ask_user`, and per-window active-tab locks, plus agent
+  pills and **Settings → Ports** in the side panel. Added `test/agents.mjs`
+  (4/4 pass); `npm test` passes (23/23 + 4/4).
+- **2026-12-10 (5)** - Fixed the Ads Manager Delivery/Results bug. Meta's
+  grid scrolls inside an `overflow:hidden` div (no scrollbar, wheel ignored in
+  Brave) but `scrollLeft` works both ways. `readGeoGrid` now tries the wheel
+  first and, if the grid did not change, calls `geoNativeScroll(..., true)`,
+  which tries each overflow ancestor and keeps the one that moves the header
+  cell on screen. Doing this first broke the fixture (hidden boxes there only
+  clip), hence fallback only. Real check in Brave: one `table` call returned
+  Campaign, Delivery, Results, Cost per result, Amount spent. Only 11 of 44
+  campaigns came back (vertical loop). Also found: the plain `fill` types
+  twice in WhatsApp Web's message box; `trusted: true` fill types once. The
+  multi-agent test failed once and passed on reruns (looks flaky).
+- **2026-12-10 (6)** - Easier start from any session. Bridge waits 35 s for
+  the extension (was 4 s); extension probes the base port and the next free
+  one every 4 s (full scan still every 30 s); `browsers` auto-selects the
+  only connected browser; new MCP prompt `/mcp__sidekick__browser [task]`.
+  Port pinning stays manual (`--port`). `test/agents.mjs` is flaky on its
+  own (it also failed 1 of 3 runs on the old code).
+- **2026-12-10 (7)** - Renamed the project from Web Pilot to Sidekick: MCP
+  server id `sidekick`, `SIDEKICK_*` env vars (`WEB_PILOT_*` still read),
+  `~/.sidekick` (copied once from `~/.web-pilot` so pairing survives),
+  extension name, panel, docs, package name. The folder is still
+  `web-pilot-mcp`: renaming it changes the unpacked extension id (reload
+  and re-pair in each browser). Re-register the MCP as `sidekick`.
+- **2026-12-10 (8)** - Missing campaigns: asking for few columns returned all
+  44 campaigns, but Delivery/Results (sideways sweep) stopped at the first 12
+  rows, and later calls failed with "Detached while handling command". Likely
+  cause: a sideways debugger wheel at the grid's left edge triggers the
+  browser's swipe-back, so the page leaves and the debugger detaches. Now
+  `scrollGrid` sets `scrollLeft` on Meta's overflow:hidden box before ever
+  using a sideways wheel (fixture boxes changed to `overflow: clip` so they
+  still need the wheel). Tests pass; real-grid check pending extension reload.
+- **2026-12-10 (9)** - Real Ads Manager read now returns all 44 campaigns with
+  Delivery/Results (v0.1.4, checked in Brave: 45 rows incl. a footer line,
+  filtered out in v0.1.5). Causes found one by one: (a) the 15 s idle detach
+  timer ran while a wheel command was pending ("Detached while handling
+  command") - the timer now runs only when idle, a wheel gets 6 s max;
+  (b) Meta ignored the wheel unless the pointer was hovering the grid - a
+  `mouseMoved` now precedes each wheel; (c) sideways wheel replaced by
+  `scrollLeft` on the overflow:hidden box, and none is sent at its edge.
+  Version now shown in the side panel title and in `browsers` output.
+  Note: Ads Manager showed "1 selected" campaign afterwards (checkbox on one
+  row); not caused by a click we sent as far as known - check if it recurs.
+- **2026-12-10 (10)** - Sidekick memory (bridge v0.1.6): new `memory` tool
+  (list / read / save) over per-user notes in `~/.sidekick/memory/*.md`
+  (not in the repo: they hold account ids). The MCP server instructions tell
+  the AI to read the notes before working on a known site and to save what it
+  learns. Seeded: play-console-new-app, meta-ads-manager, github-actions,
+  whatsapp-web, sidekick-tips. Needs a new AI session (bridge restart).

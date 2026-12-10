@@ -1,0 +1,837 @@
+#!/usr/bin/env node
+// Sidekick bridge: an MCP server (stdio) for Claude Code that forwards
+// browser commands to the Sidekick Chrome extension over a local WebSocket.
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+
+import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
+import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
+import {WebSocketServer} from 'ws';
+import * as z from 'zod';
+
+const VERSION = '0.1.6';
+const BASE_PORT = 17345;
+// A fresh session waits this long for the extension to find the bridge (it
+// probes every few seconds), so the user never has to scan or reload.
+const CONNECT_WAIT_MS = 35_000;
+const MAX_AUTO_PORT = 17354;
+function argValue(flag) {
+  const i = process.argv.indexOf(flag);
+  return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : '';
+}
+const EXPLICIT_PORT = Number(argValue('--port') || process.env.SIDEKICK_PORT || process.env.WEB_PILOT_PORT || 0) || null;
+const EXPLICIT_NAME = (argValue('--name') || process.env.SIDEKICK_NAME || process.env.WEB_PILOT_NAME || '').trim().slice(0, 24);
+// Pairing code and state live in ~/.sidekick. The project was called Web Pilot
+// before: carry its folder over once so existing browsers stay paired.
+const HOME = process.env.SIDEKICK_HOME || process.env.WEB_PILOT_HOME || path.join(os.homedir(), '.sidekick');
+const LEGACY_HOME = path.join(os.homedir(), '.web-pilot');
+if (!process.env.SIDEKICK_HOME && !process.env.WEB_PILOT_HOME && !fs.existsSync(HOME) && fs.existsSync(LEGACY_HOME)) {
+  try {
+    fs.cpSync(LEGACY_HOME, HOME, {recursive: true});
+  } catch {}
+}
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+let activePort = EXPLICIT_PORT || BASE_PORT;
+let clientAgent = '';
+
+const KNOWN_AGENTS = {
+  'claude-code': 'Claude',
+  claude: 'Claude',
+  antigravity: 'Antigravity',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  gemini: 'Gemini',
+  'gemini-cli': 'Gemini',
+  windsurf: 'Windsurf',
+};
+function formatAgentName(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return KNOWN_AGENTS[s.toLowerCase()] || (s[0].toUpperCase() + s.slice(1)).slice(0, 24);
+}
+const agentName = () => EXPLICIT_NAME || clientAgent || 'Claude';
+
+const log = (...a) => process.stderr.write(`[sidekick] ${a.join(' ')}\n`);
+
+// ---------------------------------------------------------------- pairing --
+
+function loadOrCreateCode() {
+  const file = path.join(HOME, 'pairing-code');
+  try {
+    const c = fs.readFileSync(file, 'utf8').trim();
+    if (c) return c;
+  } catch {}
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  let code = '';
+  for (let i = 0; i < 8; i++) {
+    code += alphabet[bytes[i] % alphabet.length];
+    if (i === 3) code += '-';
+  }
+  fs.mkdirSync(HOME, {recursive: true});
+  fs.writeFileSync(file, code + '\n', {mode: 0o600});
+  return code;
+}
+
+const PAIRING_CODE = loadOrCreateCode();
+
+if (process.argv.includes('--print-code')) {
+  console.log(PAIRING_CODE);
+  process.exit(0);
+}
+
+// ------------------------------------------------------ extension channel --
+// Several browsers can be connected at once (Chrome, Edge, Brave, other
+// profiles). Claude works in one "current" browser at a time; pause and the
+// user's notes are shared across all of them.
+
+const conns = new Map(); // instanceId -> {id, ws, name, label, version, focusedAt}
+let currentId = null;
+let paused = false;
+const notes = []; // {text, from}
+let listenState = 'starting'; // listening | busy
+let nextId = 1;
+const pending = new Map(); // call id -> {resolve, reject, timer, conn}
+const connectWaiters = new Set();
+
+const labelOf = c => c.label || c.name;
+function displayName(c) {
+  const same = [...conns.values()].filter(x => labelOf(x) === labelOf(c));
+  return same.length < 2 ? labelOf(c) : `${labelOf(c)} #${same.indexOf(c) + 1}`;
+}
+const names = () => [...conns.values()].map(displayName).join(', ');
+
+function safeSend(ws, obj) {
+  try {
+    if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+  } catch {}
+}
+
+function broadcastState() {
+  const cur = conns.get(currentId);
+  const browsers = [...conns.values()].map(displayName);
+  for (const c of conns.values()) {
+    safeSend(c.ws, {
+      type: 'state',
+      paused,
+      active: c.id === currentId,
+      current: cur ? displayName(cur) : null,
+      browsers,
+      self: displayName(c),
+    });
+  }
+}
+
+function startWs(port = EXPLICIT_PORT || BASE_PORT) {
+  const wss = new WebSocketServer({
+    host: '127.0.0.1',
+    port,
+    maxPayload: 64 * 1024 * 1024,
+    // Browsers always send Origin; only extensions get chrome-extension://.
+    verifyClient: info => String(info.origin || '').startsWith('chrome-extension://'),
+  });
+  wss.on('listening', () => {
+    activePort = port;
+    listenState = 'listening';
+    log(`listening on 127.0.0.1:${activePort} (${agentName()})`);
+  });
+  wss.on('error', err => {
+    if (err.code === 'EADDRINUSE') {
+      if (!EXPLICIT_PORT && port < MAX_AUTO_PORT) {
+        startWs(port + 1);
+        return;
+      }
+      if (listenState !== 'busy') {
+        log(EXPLICIT_PORT ? `port ${port} busy - retrying` : `ports ${BASE_PORT}-${MAX_AUTO_PORT} all busy - retrying`);
+      }
+      listenState = 'busy';
+      setTimeout(() => startWs(EXPLICIT_PORT || BASE_PORT), 3000);
+    } else {
+      log('ws error', err.message);
+    }
+  });
+  wss.on('connection', ws => {
+    let conn = null;
+    const helloTimer = setTimeout(() => ws.close(), 5000);
+    ws.on('message', raw => {
+      let msg;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      if (!conn) {
+        if (msg.type !== 'hello') return;
+        clearTimeout(helloTimer);
+        if (typeof msg.code !== 'string' || normalizeCode(msg.code) !== normalizeCode(PAIRING_CODE)) {
+          safeSend(ws, {type: 'unpaired'});
+          ws.close();
+          return;
+        }
+        const id = String(msg.instanceId || crypto.randomUUID());
+        const old = conns.get(id);
+        if (old && old.ws !== ws) old.ws.close();
+        conn = {
+          id,
+          ws,
+          name: String(msg.name || 'Browser'),
+          label: String(msg.label || ''),
+          version: msg.version,
+          focusedAt: msg.focused ? Date.now() : old?.focusedAt || 0,
+        };
+        conns.set(id, conn);
+        for (const t of msg.notes || []) notes.push({text: String(t), from: displayName(conn)});
+        safeSend(ws, {type: 'welcome', version: VERSION, port: activePort, agent: agentName()});
+        log(`${displayName(conn)} connected (extension v${msg.version})`);
+        broadcastState();
+        for (const w of connectWaiters) w();
+        connectWaiters.clear();
+        return;
+      }
+      switch (msg.type) {
+        case 'result': {
+          const p = pending.get(msg.id);
+          if (!p) return;
+          pending.delete(msg.id);
+          clearTimeout(p.timer);
+          if (msg.error) p.reject(new Error(msg.error));
+          else p.resolve(msg.result);
+          break;
+        }
+        case 'note':
+          if (msg.text) notes.push({text: String(msg.text), from: displayName(conn)});
+          break;
+        case 'pause':
+          paused = Boolean(msg.paused);
+          log(paused ? `paused from ${displayName(conn)}` : 'resumed');
+          broadcastState();
+          break;
+        case 'focus':
+          conn.focusedAt = Date.now();
+          break;
+        case 'use':
+          currentId = conn.id;
+          log(`user chose ${displayName(conn)}`);
+          broadcastState();
+          break;
+        case 'label':
+          conn.label = String(msg.label || '').slice(0, 40);
+          broadcastState();
+          break;
+      }
+    });
+    ws.on('close', () => {
+      clearTimeout(helloTimer);
+      if (!conn || conns.get(conn.id)?.ws !== ws) return;
+      conns.delete(conn.id);
+      log(`${labelOf(conn)} disconnected`);
+      for (const [id, p] of pending) {
+        if (p.conn !== conn) continue;
+        clearTimeout(p.timer);
+        p.reject(new Error(`${labelOf(conn)} disconnected (browser closed or extension reloaded).`));
+        pending.delete(id);
+      }
+      broadcastState();
+    });
+  });
+}
+
+function normalizeCode(c) {
+  return c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function waitForExtension(ms) {
+  if (conns.size) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(t);
+      resolve(true);
+    };
+    const t = setTimeout(() => {
+      connectWaiters.delete(done);
+      resolve(false);
+    }, ms);
+    connectWaiters.add(done);
+  });
+}
+
+function notConnectedText() {
+  if (listenState === 'busy') {
+    return EXPLICIT_PORT
+      ? `Port ${EXPLICIT_PORT} is already in use by another session. Use another --port or stop that session.`
+      : `All auto ports (${BASE_PORT}-${MAX_AUTO_PORT}) are in use. Pass --port <N> or stop a running session.`;
+  }
+  const lines = [
+    `No browser with the Sidekick extension is connected on 127.0.0.1:${activePort}.`,
+    'Ask the user to check that:',
+    '1. The browser (Chrome, Edge, Brave...) is open and the Sidekick extension is installed and enabled.',
+    `2. It is paired: open the Sidekick side panel and enter the pairing code ${PAIRING_CODE}`,
+  ];
+  if (activePort > MAX_AUTO_PORT || (EXPLICIT_PORT && EXPLICIT_PORT !== BASE_PORT)) {
+    lines.push(`3. Port ${activePort} is listed under Settings -> Ports in the side panel (auto-discovery covers ${BASE_PORT}-${MAX_AUTO_PORT}).`);
+  }
+  return lines.join('\n');
+}
+
+function findConn(name) {
+  const w = String(name).trim().toLowerCase();
+  const list = [...conns.values()];
+  return (
+    list.find(c => c.id === name) ||
+    list.find(c => displayName(c).toLowerCase() === w) ||
+    list.find(c => labelOf(c).toLowerCase() === w) ||
+    list.find(c => c.name.toLowerCase() === w) ||
+    list.find(c => displayName(c).toLowerCase().startsWith(w)) ||
+    list.find(c => displayName(c).toLowerCase().includes(w))
+  );
+}
+
+function chooseText() {
+  const list = [...conns.values()].sort((a, b) => b.focusedAt - a.focusedAt);
+  let t = `Several browsers are connected: ${list.map(displayName).join(', ')}. Pick one with the browsers tool (action "use"), or pass browser to open.`;
+  if (list[0]?.focusedAt) t += ` The user was most recently active in ${displayName(list[0])}.`;
+  return t + ' If the user did not say which browser, ask them.';
+}
+
+async function pickConn(browser) {
+  if (!conns.size && !(await waitForExtension(CONNECT_WAIT_MS))) throw new Error(notConnectedText());
+  if (browser) {
+    const c = findConn(browser);
+    if (!c) throw new Error(`No connected browser called "${browser}". Connected: ${names()}.`);
+    if (currentId !== c.id) {
+      currentId = c.id;
+      broadcastState();
+    }
+    return c;
+  }
+  const cur = conns.get(currentId);
+  if (cur) return cur;
+  if (currentId) {
+    throw new Error(`The browser Claude was using is no longer connected. Connected now: ${names()}. Use the browsers tool to pick one, or ask the user.`);
+  }
+  if (conns.size === 1) {
+    const [only] = conns.values();
+    currentId = only.id;
+    broadcastState();
+    return only;
+  }
+  throw new Error(chooseText());
+}
+
+function callConn(conn, method, params = {}, timeoutMs = 90_000) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s waiting for ${displayName(conn)} (${method}).`));
+    }, timeoutMs);
+    pending.set(id, {resolve, reject, timer, conn});
+    safeSend(conn.ws, {type: 'call', id, method, params});
+  });
+}
+
+async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
+  const conn = await pickConn(browser);
+  const result = (await callConn(conn, method, params, timeoutMs)) || {};
+  result.browser = displayName(conn);
+  return result;
+}
+
+// ---------------------------------------------------------------- helpers --
+
+// Every reply carries the user's panel notes, and says which browser it came
+// from whenever more than one is connected.
+function toContent(result) {
+  const content = [];
+  let text = '';
+  if (notes.length) {
+    const many = conns.size > 1;
+    text +=
+      'NOTE FROM THE USER (typed in the Sidekick side panel):\n' +
+      notes.map(n => `- ${n.text}${many ? ` (from ${n.from})` : ''}`).join('\n') +
+      '\n\n';
+    notes.length = 0;
+    for (const c of conns.values()) safeSend(c.ws, {type: 'notesDelivered'});
+  }
+  if (paused) text += '(The user has paused Sidekick from the side panel.)\n';
+  const body = result?.text || '';
+  if (body) text += conns.size > 1 && result.browser ? `[${result.browser}] ${body}` : body;
+  if (text) content.push({type: 'text', text});
+  if (result?.image) {
+    content.push({type: 'image', data: result.image, mimeType: result.mime || 'image/jpeg'});
+  }
+  if (!content.length) content.push({type: 'text', text: 'OK'});
+  return {content, isError: Boolean(result?.isError)};
+}
+
+const errorContent = err => toContent({text: String(err?.message || err), isError: true});
+
+function tool(method, timeoutMs, prepare) {
+  return async args => {
+    try {
+      const {browser, ...rest} = args;
+      const params = prepare ? await prepare(rest) : rest;
+      const t = typeof timeoutMs === 'function' ? timeoutMs(rest) : timeoutMs;
+      return toContent(await call(method, params, t, {browser}));
+    } catch (err) {
+      return errorContent(err);
+    }
+  };
+}
+
+const MIME = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.svg': 'image/svg+xml', '.pdf': 'application/pdf',
+  '.txt': 'text/plain', '.csv': 'text/csv', '.json': 'application/json',
+  '.zip': 'application/zip', '.apk': 'application/vnd.android.package-archive',
+  '.aab': 'application/octet-stream', '.mp4': 'video/mp4', '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
+async function prepareSteps(args) {
+  const steps = [];
+  for (const step of args.steps) {
+    if (step.do !== 'upload') {
+      steps.push(step);
+      continue;
+    }
+    const paths = Array.isArray(step.path) ? step.path : [step.path ?? step.value];
+    const files = [];
+    for (const p of paths) {
+      if (typeof p !== 'string' || !p) throw new Error('upload step needs "path".');
+      const abs = path.resolve(p);
+      const stat = await fs.promises.stat(abs).catch(() => null);
+      if (!stat?.isFile()) throw new Error(`upload: file not found: ${abs}`);
+      if (stat.size > MAX_UPLOAD_BYTES) throw new Error(`upload: ${abs} is larger than 25 MB.`);
+      files.push({
+        name: path.basename(abs),
+        mime: MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
+        b64: (await fs.promises.readFile(abs)).toString('base64'),
+      });
+    }
+    steps.push({...step, path: undefined, files});
+  }
+  return {...args, steps};
+}
+
+// ------------------------------------------------------------------ tools --
+
+const server = new McpServer(
+  {name: 'sidekick', version: VERSION},
+  {
+    instructions:
+      'Sidekick keeps notes about sites it has worked on (steps, answers, quirks, ids) in its memory. ' +
+      'Before working on a site such as Play Console, Meta Ads Manager, GitHub or WhatsApp Web, call the memory tool (action "list", then "read"). ' +
+      'After finishing something new or learning a quirk, save it with action "save". Never save passwords, codes, card or ID numbers.',
+  },
+);
+
+const target = {
+  ref: z.string().optional().describe('Element ref from look, e.g. "e12" (or "f3e12" in a frame).'),
+  text: z.string().optional().describe('Or target by visible text / label, e.g. "Next". Exact match preferred.'),
+  selector: z.string().optional().describe('Or target by CSS selector.'),
+  role: z.string().optional().describe('With text: restrict to a role, e.g. "button", "link", "textbox".'),
+};
+
+const Step = z.object({
+  do: z
+    .enum(['click', 'fill', 'check', 'uncheck', 'press', 'hover', 'focus', 'scroll', 'upload', 'wait', 'goto', 'back', 'reload'])
+    .describe('Action to run.'),
+  ...target,
+  value: z
+    .union([z.string(), z.number(), z.boolean()])
+    .optional()
+    .describe('fill: text for inputs; option text for select/combobox/radio group; true/false for checkbox.'),
+  key: z.string().optional().describe('press: key such as "Enter", "Tab", "Escape", "ArrowDown", "Control+a".'),
+  path: z.union([z.string(), z.array(z.string())]).optional().describe('upload: absolute local file path(s).'),
+  url: z.string().optional().describe('goto: URL to load in the current tab.'),
+  until: z.string().optional().describe('wait: resolve when this text appears on the page.'),
+  gone: z.string().optional().describe('wait: resolve when this text disappears.'),
+  ms: z.number().optional().describe('wait: fixed pause in ms (avoid; prefer until/gone).'),
+  download: z.boolean().optional().describe('wait: wait until a download started during this act finishes; reports its file path.'),
+  amount: z.number().optional().describe('scroll: pixels (negative = up). Without ref/amount scrolls one screen down.'),
+  timeout: z.number().optional().describe('Max ms for this step (wait default 10000).'),
+  trusted: z.boolean().optional().describe('Use real OS-level input via the Chrome debugger (shows a debugging bar). Only for sites that ignore normal clicks/keys.'),
+  optional: z.boolean().optional().describe('Continue the batch even if this step fails.'),
+});
+
+server.registerTool(
+  'open',
+  {
+    description:
+      'Open a URL in the user\'s browser, in a tab inside the orange "Claude" tab group, and return a compact view of the page (same as look). newTab:false reuses the current Claude tab. ' +
+      'When several browsers are connected (e.g. Chrome, Edge, Brave), pass browser to choose one; it stays selected for later calls.',
+    inputSchema: {
+      url: z.string().describe('URL to open.'),
+      newTab: z.boolean().optional().describe('Default true.'),
+      browser: z.string().optional().describe('Which connected browser to use, e.g. "Edge", "Brave", "Chrome", or a name the user gave it.'),
+    },
+  },
+  tool('open', 60_000),
+);
+
+server.registerTool(
+  'look',
+  {
+    description:
+      'Compact view of the current Claude tab: headings, errors, dialogs, and every interactive element as one line "ref kind \\"name\\" = value". ' +
+      'Fields marked [user fills] are sensitive (passwords, card/bank numbers, IDs, codes) and must be left for the user (use ask_user). ' +
+      'By default only the main content is listed when the page has a main landmark; use scope "all" for everything.',
+    inputSchema: {
+      scope: z.string().optional().describe('"main" (default), "all", "viewport", a ref, or a CSS selector.'),
+      max: z.number().optional().describe('Max elements to list (default 150).'),
+    },
+  },
+  tool('look', 30_000),
+);
+
+server.registerTool(
+  'act',
+  {
+    description:
+      'Run a batch of steps in the current Claude tab, in order, stopping at the first failure. Batch as many steps as you can (fill a whole form, then click) - each call costs a round trip. ' +
+      'Target elements by ref (from look), text, or selector. fill works on text inputs, textareas, selects, custom dropdowns/comboboxes, radio groups (value = option text) and checkboxes (true/false). ' +
+      'Returns per-step results plus what changed on the page (new elements, errors, URL). After a full page load, refs from the old page are invalid; steps using text/selector still work. ' +
+      'Do not put irreversible steps (submit, pay, delete, publish) in a batch unless the user approved them.',
+    inputSchema: {
+      steps: z.array(Step).min(1).describe('Steps to run in order.'),
+      look: z.boolean().optional().describe('Return a full look of the page afterwards instead of the change summary.'),
+    },
+  },
+  tool('act', args => 30_000 + args.steps.reduce((t, s) => t + (s.timeout ?? (s.do === 'wait' ? (s.download ? 60_000 : 10_000) : 15_000)), 0), prepareSteps),
+);
+
+function csvCell(v) {
+  const s = String(v ?? '');
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function tsvCell(v) {
+  return String(v ?? '').replace(/[\t\n\r]+/g, ' ');
+}
+
+server.registerTool(
+  'table',
+  {
+    description:
+      'Read a data table or grid from the current page as rows, scrolling through virtualized grids (e.g. Ads Manager, dashboards; down and sideways) to collect every row. ' +
+      'look lists tables as "eN table ...". Pick columns and filter to keep the output small. saveTo writes all rows to a CSV file and returns a preview.',
+    inputSchema: {
+      ref: z.string().optional().describe('Table ref from look (default: the biggest table on the page).'),
+      text: z.string().optional().describe('Or pick the table whose name/headers contain this text.'),
+      selector: z.string().optional(),
+      columns: z.array(z.string()).optional().describe('Only these columns (header names, partial match ok).'),
+      filter: z.string().optional().describe('Only rows containing this text in any cell.'),
+      maxRows: z.number().optional().describe('Default 500, max 5000.'),
+      scroll: z.boolean().optional().describe('Scroll virtualized grids to load all rows (default true).'),
+      saveTo: z.string().optional().describe('Absolute path of a .csv file to write all rows to.'),
+    },
+  },
+  async args => {
+    try {
+      const {saveTo, ...params} = args;
+      const r = await call('table', params, 300_000);
+      if (r?.isError) return toContent(r);
+      const t = r.table;
+      let head = `Table ${JSON.stringify(t.name || '')} (${t.ref}): ${t.matched} row${t.matched === 1 ? '' : 's'}`;
+      if (args.filter) head += ` matching ${JSON.stringify(args.filter)} (of ${t.total})`;
+      if (t.expected && t.total < t.expected) head += ` - the grid reports ${t.expected}; some rows may not have loaded`;
+      const tsv = rows => [t.headers, ...rows].map(row => row.map(tsvCell).join('\t')).join('\n');
+      let body;
+      if (saveTo) {
+        const file = path.resolve(saveTo);
+        await fs.promises.mkdir(path.dirname(file), {recursive: true});
+        const csv = [t.headers, ...t.rows].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+        await fs.promises.writeFile(file, '﻿' + csv, 'utf8');
+        body = `Saved ${t.rows.length} rows x ${t.headers.length} columns to ${file}\nPreview:\n${tsv(t.rows.slice(0, 5))}`;
+      } else {
+        body = tsv(t.rows);
+        if (body.length > 20_000) {
+          let n = t.rows.length;
+          while (n > 1 && tsv(t.rows.slice(0, n)).length > 20_000) n = Math.floor(n * 0.8);
+          body = `${tsv(t.rows.slice(0, n))}\n… ${t.rows.length - n} more rows not shown. Use columns/filter, or saveTo for the full table.`;
+        }
+      }
+      return toContent({...r, text: `${head}\n${body}`});
+    } catch (err) {
+      return errorContent(err);
+    }
+  },
+);
+
+const TEXT_EXT = /\.(csv|tsv|txt|json|xml|html?|md|log)$/i;
+
+server.registerTool(
+  'downloads',
+  {
+    description:
+      'Browser downloads. list: recent downloads. wait: wait for a download (started in the last minute, or after `since`) to finish and get its file path. ' +
+      'read: return the text of a downloaded CSV/TXT/JSON file (latest finished one, or by id). Tip: an act batch can end with {do:"wait", download:true} after clicking Export.',
+    inputSchema: {
+      action: z.enum(['list', 'wait', 'read']),
+      id: z.number().optional().describe('Download id (read).'),
+      timeoutSec: z.number().optional().describe('wait: default 60.'),
+      since: z.number().optional().describe('wait: epoch ms; only downloads started after this.'),
+      maxChars: z.number().optional().describe('read: default 20000.'),
+      offset: z.number().optional().describe('read: character offset.'),
+    },
+  },
+  async args => {
+    try {
+      if (args.action !== 'read') {
+        return toContent(await call('downloads', args, ((args.timeoutSec ?? 60) + 15) * 1000));
+      }
+      const r = await call('downloads', {action: 'info', id: args.id});
+      const d = r.download;
+      if (d.state !== 'complete') return toContent({...r, text: `${r.text}\nNot finished yet; use downloads wait first.`, isError: true});
+      if (!TEXT_EXT.test(d.filename)) {
+        return toContent({...r, text: `${r.text}\nNot a text file; open it with your own file tools if needed.`});
+      }
+      const text = (await fs.promises.readFile(d.filename, 'utf8')).replace(/^﻿/, '');
+      const offset = args.offset ?? 0;
+      const max = args.maxChars ?? 20_000;
+      const part = text.slice(offset, offset + max);
+      const more = text.length > offset + max ? `\n… ${text.length - offset - max} more chars (offset ${offset + max}).` : '';
+      return toContent({...r, text: `${r.text}\n---\n${part}${more}`});
+    } catch (err) {
+      return errorContent(err);
+    }
+  },
+);
+
+server.registerTool(
+  'read',
+  {
+    description: 'Read the visible text of the page or part of it (tables come out tab-separated). Use for content, instructions, lists, data.',
+    inputSchema: {
+      scope: z.string().optional().describe('"main" (default), "all", a ref, or a CSS selector.'),
+      maxChars: z.number().optional().describe('Default 6000.'),
+      offset: z.number().optional().describe('Character offset to continue a long text.'),
+    },
+  },
+  tool('read', 30_000),
+);
+
+server.registerTool(
+  'find',
+  {
+    description: 'Find elements and text on the current page matching a query (case-insensitive). Faster and smaller than a full look.',
+    inputSchema: {query: z.string().describe('Text to search for.')},
+  },
+  tool('find', 30_000),
+);
+
+server.registerTool(
+  'tabs',
+  {
+    description:
+      'Manage Claude tabs. list: tabs in the Claude group (and the user\'s active tab). switch/close: by tab id. share_active: add the user\'s currently active tab to the Claude group so you can work in it (only when the user asked).',
+    inputSchema: {
+      action: z.enum(['list', 'switch', 'close', 'share_active']),
+      tab: z.number().optional().describe('Tab id for switch/close.'),
+    },
+  },
+  tool('tabs', 30_000),
+);
+
+server.registerTool(
+  'screenshot',
+  {
+    description: 'Screenshot of the visible part of the current Claude tab. Use only when layout/visuals matter; look is faster.',
+    inputSchema: {quality: z.number().optional().describe('JPEG quality 10-90, default 60.')},
+  },
+  tool('screenshot', 30_000),
+);
+
+server.registerTool(
+  'ask_user',
+  {
+    description:
+      'Show a "Needs you" request in the Sidekick side panel (plus a desktop notification) and wait for the user to answer or click Done. ' +
+      'Use for sign-in, passwords, payments, ID/tax numbers, verification codes, CAPTCHAs, or a choice only the user can make.',
+    inputSchema: {
+      message: z.string().describe('What the user needs to do or answer.'),
+      timeoutSec: z.number().optional().describe('Default 300.'),
+    },
+  },
+  tool('ask_user', args => ((args.timeoutSec ?? 300) + 15) * 1000),
+);
+
+server.registerTool(
+  'run_js',
+  {
+    description:
+      'Evaluate JavaScript in the page (main world) and return the JSON result. Escape hatch for things the other tools cannot do. Uses the Chrome debugger briefly (a bar may flash).',
+    inputSchema: {code: z.string().describe('Expression or function body; "return" and "await" are allowed.')},
+  },
+  tool('run_js', 60_000),
+);
+
+function ago(t) {
+  if (!t) return '';
+  const s = Math.round((Date.now() - t) / 1000);
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+}
+
+async function browserLines() {
+  const list = [...conns.values()];
+  const lastFocused = list.reduce((a, c) => (c.focusedAt > (a?.focusedAt || 0) ? c : a), null);
+  return Promise.all(
+    list.map(async c => {
+      let detail = '';
+      try {
+        detail = (await callConn(c, 'status', {}, 4000))?.text || '';
+      } catch (e) {
+        detail = `(not responding: ${e.message})`;
+      }
+      const tags = [c.id === currentId ? 'IN USE' : '', c === lastFocused && c.focusedAt ? `user last active here ${ago(c.focusedAt)}` : '', `extension v${c.version}`]
+        .filter(Boolean)
+        .join(', ');
+      return `- ${displayName(c)}${tags ? ` [${tags}]` : ''}: ${detail}`;
+    }),
+  );
+}
+
+server.registerTool(
+  'browsers',
+  {
+    description:
+      'List the connected browsers (Chrome, Edge, Brave, other profiles) and which one Claude is working in, or switch with action "use". ' +
+      'Each browser has its own Claude tab group, logins and tabs.',
+    inputSchema: {
+      action: z.enum(['list', 'use']).optional().describe('Default list.'),
+      name: z.string().optional().describe('use: browser name, e.g. "Edge" or a name the user gave it.'),
+    },
+  },
+  async ({action = 'list', name}) => {
+    try {
+      if (!conns.size && !(await waitForExtension(CONNECT_WAIT_MS))) throw new Error(notConnectedText());
+      if (action === 'use') {
+        if (!name) throw new Error('use needs "name".');
+        const c = await pickConn(name);
+        return toContent({text: `Now working in ${displayName(c)}.\n${(await browserLines()).join('\n')}`});
+      }
+      if (!conns.get(currentId) && conns.size === 1) await pickConn();
+      return toContent({text: `Connected browsers:\n${(await browserLines()).join('\n')}${conns.get(currentId) ? '' : '\nNo browser chosen yet.'}`});
+    } catch (err) {
+      return errorContent(err);
+    }
+  },
+);
+
+// Memory: per-user notes about sites, kept in ~/.sidekick/memory (not in the repo).
+const MEMORY_DIR = path.join(HOME, 'memory');
+const memName = n => String(n || '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+server.registerTool(
+  'memory',
+  {
+    description:
+      'Sidekick\'s own notes about sites and tasks it has done before (how to do them, answers used, quirks, ids). ' +
+      'list: names + first line. read: one note. save: write a note (replaces it; use append to add to the end). ' +
+      'Check it before working on a known site; save what you learn. Never store passwords, codes, card or ID numbers.',
+    inputSchema: {
+      action: z.enum(['list', 'read', 'save']).describe('list, read or save.'),
+      name: z.string().optional().describe('Note name, e.g. "play-console-new-app" or "meta-ads-manager".'),
+      text: z.string().optional().describe('save: the note, in short markdown.'),
+      append: z.boolean().optional().describe('save: add to the end of the note instead of replacing it.'),
+    },
+  },
+  async ({action, name, text, append}) => {
+    try {
+      fs.mkdirSync(MEMORY_DIR, {recursive: true});
+      if (action === 'list') {
+        const files = fs.readdirSync(MEMORY_DIR).filter(f => f.endsWith('.md')).sort();
+        if (!files.length) return toContent({text: 'No notes yet.'});
+        return toContent({
+          text: files
+            .map(f => {
+              const first = fs.readFileSync(path.join(MEMORY_DIR, f), 'utf8').split('\n').find(l => l.trim()) || '';
+              return `${f.slice(0, -3)} - ${first.replace(/^#+\s*/, '').slice(0, 100)}`;
+            })
+            .join('\n'),
+        });
+      }
+      const n = memName(name);
+      if (!n) throw new Error(`${action} needs "name".`);
+      const file = path.join(MEMORY_DIR, `${n}.md`);
+      if (action === 'read') {
+        if (!fs.existsSync(file)) throw new Error(`No note called "${n}". Use list.`);
+        return toContent({text: fs.readFileSync(file, 'utf8')});
+      }
+      if (!text) throw new Error('save needs "text".');
+      if (append && fs.existsSync(file)) fs.appendFileSync(file, `\n${text}\n`);
+      else fs.writeFileSync(file, text.endsWith('\n') ? text : `${text}\n`);
+      return toContent({text: `Saved note "${n}" (${fs.statSync(file).size} bytes).`});
+    } catch (err) {
+      return errorContent(err);
+    }
+  },
+);
+
+server.registerTool(
+  'status',
+  {
+    description: 'Connection status of Sidekick (which browsers are connected), and the pairing code to give the user if a browser is not paired.',
+    inputSchema: {},
+  },
+  async () => {
+    const lines = [`Sidekick bridge v${VERSION} (${agentName()}) on 127.0.0.1:${activePort} (${listenState}). Pairing code: ${PAIRING_CODE}`];
+    if (conns.size) {
+      lines.push(`${conns.size} browser${conns.size > 1 ? 's' : ''} connected${paused ? ' (PAUSED by the user)' : ''}:`, ...(await browserLines()));
+    } else {
+      lines.push(notConnectedText());
+    }
+    return toContent({text: lines.join('\n')});
+  },
+);
+
+// Slash command: /mcp__sidekick__browser - start working in the browser from any session.
+server.registerPrompt(
+  'browser',
+  {
+    title: 'Work in my browser',
+    description: 'Connect to my own browser (Chrome, Edge, Brave) with Sidekick and do a task there.',
+    argsSchema: {task: z.string().optional().describe('What to do in the browser, e.g. "read yesterday\'s Ads Manager spend".')},
+  },
+  ({task}) => ({
+    messages: [
+      {
+        role: 'user',
+        content: {
+          type: 'text',
+          text:
+            'Use the sidekick tools to work in my own browser. First call the status tool. If a browser is connected, continue; ' +
+            'if not, tell me the one thing to do (open the browser, reload the Sidekick extension, or enter the pairing code in its side panel). ' +
+            'If several browsers are connected, ask me which one. Stay in the Claude tab group, never fill passwords, card or ID fields, and ask before submit, pay, delete or publish.' +
+            (task ? `\n\nTask: ${task}` : '\n\nThen ask me what to do.'),
+        },
+      },
+    ],
+  }),
+);
+
+const shutdown = () => process.exit(0);
+const transport = new StdioServerTransport();
+transport.onclose = shutdown;
+process.stdin.on('end', shutdown);
+process.stdin.on('close', shutdown);
+
+server.server.oninitialized = () => {
+  const info = server.server.getClientVersion?.();
+  const detected = formatAgentName(info?.title || info?.name);
+  if (detected && !EXPLICIT_NAME && detected !== clientAgent) {
+    clientAgent = detected;
+    for (const c of conns.values()) safeSend(c.ws, {type: 'agent', agent: agentName(), port: activePort});
+  }
+};
+
+startWs();
+await server.connect(transport);
+log(`bridge v${VERSION} ready`);
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

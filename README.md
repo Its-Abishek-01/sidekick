@@ -1,0 +1,168 @@
+# Sidekick for Claude
+
+Lets Claude Code work in **your own Chrome** (with your normal logins), fast,
+while you watch and steer from a side panel.
+
+```
+Your Chrome ── extension (page script + side panel) ⇄ 127.0.0.1 WebSocket ⇄ bridge (MCP) ⇄ Claude Code
+```
+
+- **Fast:** actions run inside the page (no remote-control hop). One `act` call
+  can fill a whole form and click Next. Replies show only what changed.
+- **Side panel:** live status and action log, a **Tell Claude** box (your note
+  reaches Claude at its next step), **Pause**, and **Needs you** requests for
+  sign-ins, passwords, payments and other steps only you should do.
+- **Safe by default:** Claude only works in tabs inside the orange **Claude**
+  tab group. Password, card/bank, ID/tax-number and verification-code fields
+  are never filled by Claude; they are marked `[user fills]`.
+
+## Setup (once, about 2 minutes)
+
+1. **Install dependencies** (already done if you built it here):
+   ```powershell
+   cd <path-to-sidekick>; npm install
+   ```
+2. **Load the extension:** open `chrome://extensions`, turn on **Developer
+   mode**, click **Load unpacked**, choose the `extension` folder. Pin the
+   orange **W** icon.
+3. **Register the bridge with Claude Code** (all projects):
+   ```powershell
+   claude mcp add --scope user sidekick -- node <path-to-sidekick>/bridge/server.js
+   ```
+4. **Pair:** click the **W** icon to open the side panel and enter the pairing
+   code. Get it with:
+   ```powershell
+   npm run pair
+   ```
+   (or ask Claude: it can read it with the `status` tool). Pairing is saved.
+
+The dot in the panel turns green when a Claude Code session is running.
+
+## Using it
+
+Just ask Claude in Claude Code, for example:
+
+> Open Play Console and create a new app: name "Valam Properties", default
+> language English (United States), App, Free. Stop before Create app.
+
+Tips for speed:
+- Give all the values up front, so Claude can fill whole pages in one step.
+- To let Claude work in a tab you already have open, click **Let Claude use
+  this tab** in the panel.
+- Keep the Claude tab visible: Chrome slows down timers in background tabs.
+
+## Start browser work from any session
+
+Working in another Claude Code session and suddenly need the browser? Type:
+
+    /mcp__sidekick__browser read yesterday's Ads Manager spend
+
+(the text after it is optional). Claude checks `status`, uses your only
+connected browser automatically, and asks only if several are connected or
+something needs your hand. A new session waits up to 35 s for the extension
+to find it (the extension looks for new agents every 4 s), so you do not
+need to scan ports or reload anything. If the browser still is not found:
+open it, reload the extension once, enter the pairing code in the side panel.
+To keep the same port for one agent, pin it (`--port 17346`) in that agent's
+MCP config.
+
+## Several browsers at once (Chrome, Edge, Brave…)
+
+Install the extension in each browser (or profile) and pair each once with
+the same code. Then:
+
+- Each one names itself (Chrome, Edge, Brave, Opera, Vivaldi). Give one a
+  name of its own under **Settings** in its panel, e.g. "Chrome - work".
+- Claude works in **one browser at a time**. When more than one is connected,
+  every result starts with the browser name, e.g. `[Edge] Tab 12: …`.
+- Choose the browser by telling Claude ("do it in Brave"), or click **Use this
+  browser** in that browser's panel. If it is unclear, Claude asks rather
+  than guessing.
+- Every panel shows where Claude is working. **Pause** and **Tell Claude**
+  work from any browser's panel.
+- If the browser Claude was using closes, Claude is told; it does not
+  silently move to another browser.
+
+## Tools Claude gets
+
+| Tool | What it does |
+|---|---|
+| `open` | Open a URL in a Claude tab; returns the page view |
+| `look` | Compact page view: headings, errors, dialogs, every field/button as `e12 kind "name" = value` |
+| `act` | Batch of steps: `click`, `fill`, `check`, `uncheck`, `press`, `hover`, `focus`, `scroll`, `upload`, `wait`, `goto`, `back`, `reload` |
+| `table` | Rows of a table or grid, scrolling through long lists that only draw visible rows (Ads Manager, dashboards). Pick `columns`, `filter` rows, or `saveTo` a CSV file |
+| `downloads` | `list` recent downloads, `wait` for one to finish (gives the file path), `read` a downloaded CSV/TXT/JSON |
+| `read` | Visible text of the page or a part of it |
+| `find` | Search the page for elements and text |
+| `tabs` | List / switch / close Claude tabs, or take over the user's active tab |
+| `screenshot` | JPEG of the visible tab |
+| `browsers` | List the connected browsers (Chrome, Edge, Brave, profiles) and which one Claude uses; `use` switches |
+| `ask_user` | "Needs you" card in the panel + notification; waits for Done/reply |
+| `run_js` | Run JavaScript in the page (uses the Chrome debugger briefly) |
+| `status` | Connection status and pairing code |
+| `memory` | Sidekick's notes about sites and tasks (list, read, save) |
+
+`fill` understands text fields, textareas, native selects, custom dropdowns
+(Material/ARIA comboboxes), autocomplete inputs, radio groups (value = option
+text) and checkboxes (true/false). Steps can target `ref`, `text` or
+`selector`. Add `trusted: true` to a click/fill/press for sites that ignore
+script events (Chrome shows a "being debugged" bar while it runs).
+
+**Uploads:** an `upload` step takes a local file path (up to 25 MB per file)
+and works with Upload buttons, hidden file inputs and drop zones. Identity and
+bank documents are left to you.
+
+**Exports:** click Export and wait for the file in one call:
+`[{do:"click", text:"Export"}, {do:"wait", download:true}]`, then
+`downloads read` returns the CSV text. If Chrome is set to "Ask where to save
+each file", a Save dialog appears that only you can answer.
+
+**Long tables:** `table` briefly brings the Claude tab to the front while it
+scrolls (Chrome does not draw new rows in hidden tabs), then returns you to
+the tab you were on. Grids that only draw the rows and columns on screen
+(Meta Ads Manager) are scrolled down and sideways with a real mouse wheel, so
+the browser's "debugging this browser" bar may flash; asking for only the
+`columns` you need keeps this short.
+
+## Memory
+
+The `memory` tool keeps Sidekick's own notes about sites and tasks (how to do
+them, answers used, quirks) in `~/.sidekick/memory/*.md`: `list`, `read`,
+`save`. Notes stay on your PC, not in the repo. The AI checks them before
+working on a known site and saves what it learns.
+
+## Several agents at once (different ports, isolated sites)
+
+You can run multiple AI agents at the same time (e.g. Claude Code on one site
+and Antigravity or another session on another site) without them disturbing
+each other:
+
+- **Automatic ports:** if no port is specified, each bridge tries `17345` first
+  and automatically takes the next free port in `17345–17354`. Or pin a port
+  and label with `--port 17346 --name Meta` (`SIDEKICK_PORT` / `SIDEKICK_NAME`).
+- **Isolated tab groups:** each connected agent gets its own color-coded tab
+  group (`Claude` in orange, `Antigravity` in blue, etc.), its own current tab,
+  pause state, and notes. Agents cannot see or touch each other's tabs.
+- **Side panel switcher:** when more than one agent is connected, pills at the
+  top of the panel switch which agent you are viewing, pausing, or messaging.
+  Add custom ports (outside `17345–17354`) under **Settings** in the panel.
+
+## Limits
+
+- Chrome blocks extensions on `chrome://` pages and the Chrome Web Store.
+- CAPTCHAs, passwords, payments, ID/tax numbers and verification codes are
+  always left to you.
+- A JavaScript `alert`/`confirm` popup blocks the page until you close it.
+
+## Development
+
+```powershell
+npm test                 # headless end-to-end test against test/fixture
+node test/multi.mjs      # Chrome + Edge + Brave at once (whichever are installed)
+$env:HEADFUL=1; npm test # watch it run
+node scripts/make-icons.mjs
+```
+
+After editing extension files, click the reload icon on the extension in
+`chrome://extensions`. Settings: `SIDEKICK_PORT` (default 17345) and
+`SIDEKICK_HOME` (default `~/.sidekick`, holds the pairing code).

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ads report - Demo Ads Console</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; }
+  .grid { height: 360px; overflow: auto; border: 1px solid #d1d5db; position: relative; }
+  .head, .row { display: grid; grid-template-columns: 70px 260px 110px 90px 130px 120px 80px; align-items: center; }
+  .head { position: sticky; top: 0; background: #f3f4f6; font-weight: 600; z-index: 1; height: 36px; }
+  .row { position: absolute; left: 0; right: 0; height: 32px; border-bottom: 1px solid #eee; }
+  .row > div, .head > div { padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toggle { width: 34px; height: 18px; border-radius: 9px; background: #9ca3af; border: 0; }
+  .toggle[aria-checked=true] { background: #2563eb; }
+  table { border-collapse: collapse; margin: 12px 0; }
+  td, th { border: 1px solid #d1d5db; padding: 4px 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ads</h1>
+  <h2>Summary</h2>
+  <table aria-label="Account summary">
+    <thead><tr><th>Metric</th><th>Last 7 days</th></tr></thead>
+    <tbody><tr><td>Amount spent</td><td>₹42,350</td></tr><tr><td>Leads</td><td>1,284</td></tr><tr><td>Cost per lead</td><td>₹32.98</td></tr></tbody>
+  </table>
+  <button id="export">Export CSV</button>
+  <h2>All ads</h2>
+  <div id="grid" class="grid" role="grid" aria-label="Ads table" aria-rowcount="301">
+    <div class="head" role="row" aria-rowindex="1">
+      <div role="columnheader">Off/On</div><div role="columnheader">Ad name</div><div role="columnheader">Delivery</div>
+      <div role="columnheader">Results</div><div role="columnheader">Cost per result</div><div role="columnheader">Amount spent</div><div role="columnheader">CTR</div>
+    </div>
+    <div id="spacer"></div>
+  </div>
+</main>
+<script>
+const N = 300, ROW = 32, HEAD = 36;
+const ADS = Array.from({length: N}, (_, i) => {
+  const results = (i * 37) % 120;
+  const spent = 150 + ((i * 911) % 4000);
+  return {
+    on: i % 4 !== 0,
+    name: i === 137 ? 'Valam Diwali Plots - Trichy' : `Ad ${String(i + 1).padStart(3, '0')} - ${['Villa', 'Plot', 'Flat', 'Rental'][i % 4]} lead form`,
+    delivery: i % 4 === 0 ? 'Off' : 'Active',
+    results,
+    cpr: results ? '₹' + (spent / results).toFixed(2) : '—',
+    spent: '₹' + spent.toLocaleString('en-IN'),
+    ctr: ((i % 17) / 10 + 0.4).toFixed(2) + '%',
+  };
+});
+window.__ads = ADS;
+const grid = document.getElementById('grid');
+document.getElementById('spacer').style.height = HEAD + N * ROW + 'px';
+function render() {
+  // Only the rows near the visible window exist in the DOM (virtualized).
+  for (const r of grid.querySelectorAll('.row')) r.remove();
+  const first = Math.max(0, Math.floor((grid.scrollTop) / ROW) - 2);
+  const last = Math.min(N, first + Math.ceil(grid.clientHeight / ROW) + 4);
+  for (let i = first; i < last; i++) {
+    const a = ADS[i];
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.setAttribute('role', 'row');
+    row.setAttribute('aria-rowindex', String(i + 2));
+    row.style.top = HEAD + i * ROW + 'px';
+    row.innerHTML = `<div role="gridcell"><button class="toggle" role="switch" aria-checked="${a.on}" aria-label="On/Off"></button></div>
+      <div role="gridcell"><a href="#ad-${i + 1}">${a.name}</a></div><div role="gridcell">${a.delivery}</div><div role="gridcell">${a.results}</div>
+      <div role="gridcell">${a.cpr}</div><div role="gridcell">${a.spent}</div><div role="gridcell">${a.ctr}</div>`;
+    row.querySelector('.toggle').onclick = e => { a.on = !a.on; e.target.setAttribute('aria-checked', String(a.on)); };
+    grid.appendChild(row);
+  }
+}
+let pending = false;
+grid.addEventListener('scroll', () => {
+  if (pending) return;
+  pending = true;
+  setTimeout(() => { pending = false; render(); }, 30); // renders a moment after scrolling, like real grids
+});
+render();
+
+document.getElementById('export').onclick = () => {
+  const lines = ['Ad name,Results,Amount spent', ...ADS.map(a => `"${a.name}",${a.results},"${a.spent}"`)];
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], {type: 'text/csv'}));
+  setTimeout(() => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ads-report.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }, 400);
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,205 @@
+const $ = id => document.getElementById(id);
+let port;
+let currentState = null;
+let activeSession = null;
+let lastLogKey = '';
+
+const GROUP_HEX = {
+  orange: '#f97316',
+  blue: '#3b82f6',
+  green: '#22c55e',
+  purple: '#a855f7',
+  cyan: '#06b6d4',
+  pink: '#ec4899',
+  yellow: '#eab308',
+  red: '#ef4444',
+};
+
+function connectPort() {
+  port = chrome.runtime.connect({name: 'panel'});
+  port.onMessage.addListener(msg => {
+    if (msg.type === 'state') render(msg.state);
+  });
+  port.onDisconnect.addListener(() => setTimeout(connectPort, 500));
+}
+connectPort();
+
+const CONN_TEXT = {
+  connecting: 'connecting…',
+  disconnected: 'agent not running',
+  unpaired: 'not paired',
+  badcode: 'pairing code rejected',
+};
+
+function render(s) {
+  currentState = s;
+  const sessions = s.sessions || [];
+  let active = sessions.find(x => x.port === s.selectedPort) || sessions[0];
+  if (active && !active.ask) {
+    const needing = sessions.find(x => x.ask);
+    if (needing) active = needing;
+  }
+  activeSession = active;
+
+  const conn = active?.conn || 'disconnected';
+  const connectedCount = sessions.filter(x => x.conn === 'connected').length;
+  $('conn').textContent =
+    conn === 'connected'
+      ? connectedCount > 1
+        ? `connected to ${connectedCount} agents`
+        : `connected to ${active.agent} :${active.port}`
+      : CONN_TEXT[conn] || conn;
+  $('dot').className = 'dot ' + (conn === 'connected' ? 'connected' : conn === 'connecting' ? 'connecting' : conn === 'badcode' ? 'bad' : '');
+  $('pairing').hidden = !(conn === 'unpaired' || conn === 'badcode');
+  $('pairError').hidden = conn !== 'badcode';
+
+  $('agents').hidden = sessions.length <= 1;
+  if (sessions.length > 1) {
+    $('agents').replaceChildren(
+      ...sessions.map(x => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'agent-pill' + (x.port === active.port ? ' active' : '');
+        const sw = document.createElement('span');
+        sw.className = 'agent-swatch';
+        sw.style.background = GROUP_HEX[x.groupColor] || '#f97316';
+        const label = document.createElement('span');
+        label.textContent = `${x.agent} :${x.port}${x.ask ? ' !' : x.paused ? ' ⏸' : x.conn !== 'connected' ? ' (off)' : ''}`;
+        btn.append(sw, label);
+        btn.addEventListener('click', () => port.postMessage({type: 'select', port: x.port}));
+        return btn;
+      }),
+    );
+  }
+
+  const me = active?.self || s.label || s.browserName;
+  const agent = active?.agent || 'Claude';
+  $('name').textContent = `Sidekick v${chrome.runtime.getManifest().version} · ${me}`;
+  if (document.activeElement !== $('label')) $('label').value = s.label || '';
+  if (document.activeElement !== $('ports')) $('ports').value = (s.configuredPorts || []).join(', ');
+
+  const many = conn === 'connected' && (active.browsers?.length || 0) > 1;
+  $('where').hidden = !many;
+  if (many) {
+    const others = active.browsers.filter(b => b !== me);
+    $('where').className = 'where ' + (active.claudeHere ? 'here' : 'elsewhere');
+    $('whereText').textContent = active.claudeHere
+      ? `${agent} is working in this browser. Also connected: ${others.join(', ')}`
+      : active.current
+        ? `${agent} is working in ${active.current}, not here.`
+        : `${agent} hasn't picked a browser yet (${active.browsers.join(', ')}).`;
+    $('use').hidden = Boolean(active.claudeHere);
+  }
+
+  const paused = Boolean(active?.paused);
+  $('pause').textContent = paused ? 'Resume' : 'Pause';
+  $('pause').classList.toggle('on', paused);
+
+  const activity = active?.activity || 'Idle';
+  $('activity').textContent = paused ? `Paused - ${agent} will wait until you resume` : activity;
+  $('activity').classList.toggle('busy', !paused && !/^Idle/.test(activity));
+
+  $('ask').hidden = !active?.ask;
+  $('askTitle').textContent = `${agent} needs you`;
+  if (active?.ask && $('ask').dataset.id !== `${active.port}:${active.ask.id}`) {
+    $('ask').dataset.id = `${active.port}:${active.ask.id}`;
+    $('askMsg').textContent = active.ask.message;
+    $('askReply').value = '';
+    $('askReply').focus();
+  }
+
+  $('share').textContent = `Let ${agent} use this tab`;
+  $('note').placeholder = `Tell ${agent} something… (Enter to send)`;
+  const nNotes = active?.notes || 0;
+  $('pending').textContent = nNotes ? `${nNotes} note${nNotes > 1 ? 's' : ''} waiting - ${agent} sees ${nNotes > 1 ? 'them' : 'it'} at its next step` : '';
+
+  const showTags = sessions.length > 1;
+  const logKey = `${showTags}:${s.log.length}:${s.log[s.log.length - 1]?.t || 0}`;
+  if (logKey !== lastLogKey) {
+    lastLogKey = logKey;
+    const log = $('log');
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.replaceChildren(
+      ...s.log.map(e => {
+        const div = document.createElement('div');
+        div.className = 'entry ' + e.kind;
+        div.dataset.t = String(e.t);
+        const time = document.createElement('time');
+        time.textContent = new Date(e.t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+        const text = document.createElement('span');
+        text.className = 'text';
+        if (showTags && e.agent) {
+          const tag = document.createElement('span');
+          tag.className = 'tag';
+          tag.textContent = `[${e.agent}:${e.port}]`;
+          text.append(tag);
+        }
+        text.append(document.createTextNode((e.kind === 'you' ? 'You: ' : e.kind === 'ask' ? 'Needs you: ' : '') + e.text));
+        div.append(time, text);
+        return div;
+      }),
+    );
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+}
+
+$('pause').addEventListener('click', () => port.postMessage({type: 'pause', port: activeSession?.port, paused: !activeSession?.paused}));
+
+$('pairForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const code = $('code').value.trim();
+  if (code) port.postMessage({type: 'pair', code});
+});
+
+function sendNote() {
+  const text = $('note').value.trim();
+  if (!text) return;
+  port.postMessage({type: 'note', port: activeSession?.port, text});
+  $('note').value = '';
+}
+$('noteForm').addEventListener('submit', e => {
+  e.preventDefault();
+  sendNote();
+});
+$('note').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendNote();
+  }
+});
+
+$('askForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!activeSession?.ask) return;
+  port.postMessage({type: 'answer', port: activeSession.port, id: activeSession.ask.id, text: $('askReply').value.trim()});
+});
+$('askReply').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    $('askForm').requestSubmit();
+  }
+});
+
+$('share').addEventListener('click', async () => {
+  const win = await chrome.windows.getCurrent();
+  port.postMessage({type: 'share', port: activeSession?.port, windowId: win.id});
+});
+$('clear').addEventListener('click', () => port.postMessage({type: 'clear'}));
+$('use').addEventListener('click', () => port.postMessage({type: 'use', port: activeSession?.port}));
+$('labelForm').addEventListener('submit', e => {
+  e.preventDefault();
+  port.postMessage({type: 'label', label: $('label').value});
+  $('label').blur();
+});
+$('repairForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const code = $('recode').value.trim();
+  if (code) port.postMessage({type: 'pair', code});
+  $('recode').value = '';
+});
+$('portsForm').addEventListener('submit', e => {
+  e.preventDefault();
+  port.postMessage({type: 'ports', ports: $('ports').value});
+  $('ports').blur();
+});
+$('scanPorts').addEventListener('click', () => port.postMessage({type: 'scan'}));

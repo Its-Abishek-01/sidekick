@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Content rating - Demo Developer Console</title>
+<style>
+  body { font-family: system-ui, sans-serif; padding: 24px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: grid; place-items: center; }
+  .dialog { background: white; padding: 20px; border-radius: 8px; width: 360px; }
+</style></head>
+<body>
+<main>
+  <h1>Content rating</h1>
+  <p>Answer the questionnaire to get a rating.</p>
+  <label><input type="checkbox" id="violence"> The app contains violence</label><br>
+  <label><input type="checkbox" id="ugc"> Users can share content with each other</label><br>
+  <button id="start">Start questionnaire</button>
+  <a href="index.html" target="_blank">Open help in a new tab</a>
+</main>
+<script>
+document.getElementById('start').addEventListener('click', () => {
+  const b = document.createElement('div');
+  b.className = 'backdrop';
+  b.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dt">
+    <h2 id="dt">Start questionnaire?</h2><p>Your answers are saved as you go.</p>
+    <button id="cancelQ">Cancel</button> <button id="okQ">Start</button></div>`;
+  document.body.appendChild(b);
+  b.querySelector('#cancelQ').onclick = () => b.remove();
+  b.querySelector('#okQ').onclick = () => { window.__started = true; b.remove(); document.querySelector('h1').textContent = 'Questionnaire started'; };
+});
+</script>
+</body>
+</html>
