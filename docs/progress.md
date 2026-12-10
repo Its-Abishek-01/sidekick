@@ -206,3 +206,10 @@ unusual custom widgets, iframes).
   hinted once per site; `save` refuses secret-like text (Luhn-checked cards,
   passwords, codes, tokens). e2e: +2 checks (29 pass). Cloud sync (Supabase)
   not built; the notes folder can be a private git repo.
+- **2026-12-10 (12)** - Side panel redesign (extension v0.1.6). Header with
+  compass mark, name, version pill and connection line; agents as cards (activity
+  and state badge: working here / needs you / paused / off); one strong "needs
+  you" banner; quieter activity log; note box and Settings at the bottom; blue
+  accent instead of orange; new blue compass icon (`scripts/make-icons.mjs`).
+  Element ids unchanged so tests still pass. Reload the extension and check
+  the pill reads v0.1.6.

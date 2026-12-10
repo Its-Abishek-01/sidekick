@@ -1,4 +1,4 @@
-// Generates the extension icons (orange rounded square with a white "W").
+// Generates the extension icons (blue rounded square with a white compass).
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -33,8 +33,9 @@ function icon(size) {
   const S = 4; // supersampling
   const raw = Buffer.alloc((size * 4 + 1) * size);
   const r = size * 0.22;
-  const W = [[0.2, 0.3], [0.35, 0.72], [0.5, 0.42], [0.65, 0.72], [0.8, 0.3]].map(([x, y]) => [x * size, y * size]);
-  const stroke = size * 0.085;
+  const needle = [[0.34, 0.66], [0.66, 0.34]].map(([x, y]) => [x * size, y * size]);
+  const stroke = size * 0.075;
+  const ringR = size * 0.34;
   for (let y = 0; y < size; y++) {
     raw[y * (size * 4 + 1)] = 0;
     for (let x = 0; x < size; x++) {
@@ -44,16 +45,16 @@ function icon(size) {
         const cx = Math.min(Math.max(px, r), size - r), cy = Math.min(Math.max(py, r), size - r);
         if (Math.hypot(px - cx, py - cy) <= r) {
           bg++;
-          let d = Infinity;
-          for (let i = 0; i < W.length - 1; i++) d = Math.min(d, distToSeg(px, py, ...W[i], ...W[i + 1]));
-          if (d <= stroke) fg++;
+          const ring = Math.abs(Math.hypot(px - size / 2, py - size / 2) - ringR);
+          const nd = distToSeg(px, py, ...needle[0], ...needle[1]);
+          if (ring <= stroke * 0.8 || nd <= stroke * 1.1) fg++;
         }
       }
       const n = S * S, a = bg / n, f = bg ? fg / bg : 0;
       const o = y * (size * 4 + 1) + 1 + x * 4;
-      raw[o] = Math.round(249 + (255 - 249) * f);
-      raw[o + 1] = Math.round(115 + (255 - 115) * f);
-      raw[o + 2] = Math.round(22 + (255 - 22) * f);
+      raw[o] = Math.round(37 + (255 - 37) * f);
+      raw[o + 1] = Math.round(99 + (255 - 99) * f);
+      raw[o + 2] = Math.round(235 + (255 - 235) * f);
       raw[o + 3] = Math.round(a * 255);
     }
   }

@@ -24,7 +24,7 @@ Your Chrome ── extension (page script + side panel) ⇄ 127.0.0.1 WebSocket 
    ```
 2. **Load the extension:** open `chrome://extensions`, turn on **Developer
    mode**, click **Load unpacked**, choose the `extension` folder. Pin the
-   orange **W** icon.
+   blue compass icon.
 3. **Register the bridge with Claude Code** (all projects):
    ```powershell
    claude mcp add --scope user sidekick -- node <path-to-sidekick>/bridge/server.js

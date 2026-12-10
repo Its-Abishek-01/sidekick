@@ -8,12 +8,14 @@
 </head>
 <body>
   <header>
-    <div class="title">
-      <span id="dot" class="dot"></span>
-      <strong id="name">Sidekick</strong>
-      <span id="conn" class="muted">â€¦</span>
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
     </div>
-    <button id="pause" class="btn">Pause</button>
+    <div class="title">
+      <div class="titleRow"><strong id="name">Sidekick</strong><span id="ver" class="pill"></span></div>
+      <div class="connRow"><span id="dot" class="dot"></span><span id="conn" class="muted">…</span></div>
+    </div>
+    <button id="pause" class="btn" title="Pause or resume this agent">Pause</button>
   </header>
 
   <section id="agents" class="agents" hidden></section>
@@ -29,10 +31,8 @@
 
   <section id="where" class="where" hidden>
     <span id="whereText"></span>
-    <button id="use" class="btn small primary" hidden>Use this browser</button>
+    <button id="use" class="btn small" hidden>Use this browser</button>
   </section>
-
-  <div id="activity" class="activity">Idle</div>
 
   <section id="ask" class="ask" hidden>
     <div id="askTitle" class="askTitle">Claude needs you</div>
@@ -43,18 +43,22 @@
     </form>
   </section>
 
+  <div class="logHead">
+    <span class="muted label">Activity</span>
+    <button id="clear" class="btn small ghost">Clear</button>
+  </div>
+  <div id="activity" class="activity">Idle</div>
   <main id="log" class="log" aria-live="polite"></main>
 
   <footer>
-    <div class="row">
-      <button id="share" class="btn small" title="Add this tab to the Claude tab group so Claude can work in it">Let Claude use this tab</button>
-      <button id="clear" class="btn small ghost">Clear log</button>
-    </div>
     <form id="noteForm">
-      <textarea id="note" rows="2" placeholder="Tell Claude somethingâ€¦ (Enter to send)"></textarea>
+      <textarea id="note" rows="2" placeholder="Tell Claude something… (Enter to send)"></textarea>
       <button class="btn primary" type="submit">Send</button>
     </form>
     <div id="pending" class="muted small"></div>
+    <div class="row">
+      <button id="share" class="btn small" title="Add this tab to the Claude tab group so Claude can work in it">Let Claude use this tab</button>
+    </div>
     <details id="settings">
       <summary class="muted small">Settings</summary>
       <form id="labelForm">

@@ -63,9 +63,23 @@ function render(s) {
         const sw = document.createElement('span');
         sw.className = 'agent-swatch';
         sw.style.background = GROUP_HEX[x.groupColor] || '#f97316';
-        const label = document.createElement('span');
-        label.textContent = `${x.agent} :${x.port}${x.ask ? ' !' : x.paused ? ' ⏸' : x.conn !== 'connected' ? ' (off)' : ''}`;
-        btn.append(sw, label);
+        const body = document.createElement('span');
+        body.className = 'agent-body';
+        const nm = document.createElement('div');
+        nm.className = 'agent-name';
+        nm.textContent = `${x.agent} :${x.port}`;
+        const sub = document.createElement('div');
+        sub.className = 'agent-sub';
+        sub.textContent = x.conn !== 'connected' ? CONN_TEXT[x.conn] || x.conn : x.activity || 'Idle';
+        body.append(nm, sub);
+        btn.append(sw, body);
+        const state = x.ask ? ['needs you', 'ask'] : x.paused ? ['paused', 'paused'] : x.conn !== 'connected' ? ['off', ''] : x.claudeHere ? ['working here', 'ok'] : null;
+        if (state) {
+          const badge = document.createElement('span');
+          badge.className = 'badge ' + state[1];
+          badge.textContent = state[0];
+          btn.append(badge);
+        }
         btn.addEventListener('click', () => port.postMessage({type: 'select', port: x.port}));
         return btn;
       }),
@@ -74,7 +88,8 @@ function render(s) {
 
   const me = active?.self || s.label || s.browserName;
   const agent = active?.agent || 'Claude';
-  $('name').textContent = `Sidekick v${chrome.runtime.getManifest().version} · ${me}`;
+  $('name').textContent = me ? `Sidekick · ${me}` : 'Sidekick';
+  $('ver').textContent = `v${chrome.runtime.getManifest().version}`;
   if (document.activeElement !== $('label')) $('label').value = s.label || '';
   if (document.activeElement !== $('ports')) $('ports').value = (s.configuredPorts || []).join(', ');
 
