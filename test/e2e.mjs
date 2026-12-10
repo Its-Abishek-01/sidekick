@@ -373,6 +373,29 @@ await check('act: fill a radio group by its label text', async () => {
   assert.equal(await pages[pages.length - 1].evaluate(() => window.__state.type), 'game');
 });
 
+await check('memory: trail has pages and step labels but no typed values', async () => {
+  const r = await tool('memory', {action: 'trail', site: '127.0.0.1'}, 'memory trail');
+  assert.ok(!r.isError, r.text);
+  assert.match(r.text, /pages: .*\/index\.html/);
+  assert.match(r.text, /fill "App or game"/);
+  assert.doesNotMatch(r.text, /Game|company email|NOTE FROM/);
+});
+
+await check('memory: save refuses secrets, accepts a general note, hints on a known site', async () => {
+  const bad = await tool('memory', {action: 'save', name: 'bad', text: 'login password: hunter2xyz'}, 'memory save (secret)');
+  assert.ok(bad.isError, 'secret-like note must be refused');
+  const card = await tool('memory', {action: 'save', name: 'bad', text: 'card 4111 1111 1111 1111'}, 'memory save (card)');
+  assert.ok(card.isError, 'card number must be refused');
+  const ok = await tool('memory', {action: 'save', name: 'local-test-site', text: 'sites: 127.0.0.1\n# Local test site\n- Radio groups: fill with the option text.'}, 'memory save');
+  assert.ok(!ok.isError, ok.text);
+  const list = await tool('memory', {action: 'list'}, 'memory list');
+  assert.match(list.text, /local-test-site/);
+  const o = await tool('open', {url: `${BASE}/index.html`}, 'open known site');
+  assert.match(o.text, /\[Sidekick memory\] Notes exist for 127\.0\.0\.1: local-test-site/);
+  const o2 = await tool('open', {url: `${BASE}/index.html`}, 'open known site again');
+  assert.doesNotMatch(o2.text, /\[Sidekick memory\]/, 'hint only once per site');
+});
+
 // --------------------------------------------------------------- report --
 console.log('\nResults');
 for (const [s, n, e] of results) console.log(`${s === 'PASS' ? '✓' : '✗'} ${n}${e ? '\n    ' + e.replace(/\n/g, '\n    ') : ''}`);

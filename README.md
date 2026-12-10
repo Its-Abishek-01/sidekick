@@ -128,8 +128,18 @@ the browser's "debugging this browser" bar may flash; asking for only the
 
 The `memory` tool keeps Sidekick's own notes about sites and tasks (how to do
 them, answers used, quirks) in `~/.sidekick/memory/*.md`: `list`, `read`,
-`save`. Notes stay on your PC, not in the repo. The AI checks them before
-working on a known site and saves what it learns.
+`save`, `trail`. Notes stay on your PC, not in this repo (point that folder at
+a private repo of your own if you want history and backup).
+
+- **Trail:** Sidekick keeps a local trail of what it did (`~/.sidekick/trails`,
+  14 days): host, page path with ids masked, step labels, errors. Never typed
+  values, page text, titles or code. `memory trail` summarizes it so the AI can
+  write a short, general checklist (where to go, what to prepare, order,
+  blockers, quirks) and save it for the next site or task.
+- **Hints:** a note starting with `sites: host1, host2` is mentioned the first
+  time that site is used in a session.
+- **Safety:** `save` refuses text that looks like a password, one-time code,
+  token or card number.
 
 ## Several agents at once (different ports, isolated sites)
 

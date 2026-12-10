@@ -199,3 +199,10 @@ unusual custom widgets, iframes).
   the AI to read the notes before working on a known site and to save what it
   learns. Seeded: play-console-new-app, meta-ads-manager, github-actions,
   whatsapp-web, sidekick-tips. Needs a new AI session (bridge restart).
+- **2026-12-10 (11)** - Automatic checklist memory (bridge v0.1.7). `call()`
+  records a local trail per tool call (host, masked path, act step labels,
+  errors; no values/text/titles). `memory trail [site]` summarizes it for the
+  AI to distill into general checklists; notes with a `sites:` line are
+  hinted once per site; `save` refuses secret-like text (Luhn-checked cards,
+  passwords, codes, tokens). e2e: +2 checks (29 pass). Cloud sync (Supabase)
+  not built; the notes folder can be a private git repo.

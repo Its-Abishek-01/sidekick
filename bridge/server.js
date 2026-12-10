@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.6';
+const VERSION = '0.1.7';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -28,6 +28,7 @@ const EXPLICIT_NAME = (argValue('--name') || process.env.SIDEKICK_NAME || proces
 // Pairing code and state live in ~/.sidekick. The project was called Web Pilot
 // before: carry its folder over once so existing browsers stay paired.
 const HOME = process.env.SIDEKICK_HOME || process.env.WEB_PILOT_HOME || path.join(os.homedir(), '.sidekick');
+const MEMORY_DIR = path.join(HOME, 'memory');
 const LEGACY_HOME = path.join(os.homedir(), '.web-pilot');
 if (!process.env.SIDEKICK_HOME && !process.env.WEB_PILOT_HOME && !fs.existsSync(HOME) && fs.existsSync(LEGACY_HOME)) {
   try {
@@ -334,10 +335,88 @@ function callConn(conn, method, params = {}, timeoutMs = 90_000) {
   });
 }
 
+// ------------------------------------------------------------------ trail --
+// Sidekick keeps a local trail of what it did: host, masked path, step labels
+// and errors. Never typed values, page text, titles or code: those can hold
+// personal data. The trail is raw material the AI turns into general
+// checklists (memory action "trail"); it stays on this PC (~/.sidekick/trails).
+const TRAIL_DIR = path.join(HOME, 'trails');
+const TRAIL_DAYS = 14;
+const ID_SEGMENT = /^(\d{4,}|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{20,})$/i;
+
+function pruneTrails() {
+  try {
+    const cutoff = Date.now() - TRAIL_DAYS * 86_400_000;
+    for (const f of fs.readdirSync(TRAIL_DIR)) {
+      const p = path.join(TRAIL_DIR, f);
+      if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p);
+    }
+  } catch {}
+}
+
+// The page the last reply was about; used when a reply (e.g. act) does not repeat its URL.
+let lastWhere = null;
+function maskedUrl(method, params, result) {
+  const head = String(result?.text || '').slice(0, 400);
+  const m = head.match(/(?:^|\s)(https?:\/\/\S+)/);
+  const raw = m ? m[1] : method === 'open' ? params?.url : '';
+  try {
+    const u = new URL(raw);
+    const segs = u.pathname.split('/').filter(Boolean).map(x => (ID_SEGMENT.test(x) ? ':id' : x.slice(0, 40)));
+    lastWhere = {host: u.hostname, path: '/' + segs.slice(0, 8).join('/')};
+    return lastWhere;
+  } catch {
+    return lastWhere;
+  }
+}
+
+function recordTrail(method, params, result, err) {
+  try {
+    const where = maskedUrl(method, params, result);
+    if (!where) return;
+    const entry = {t: new Date().toISOString(), tool: method, ...where, ok: !err};
+    if (method === 'act' && Array.isArray(params?.steps)) {
+      // Step kind and the visible label of the target; never the typed value.
+      entry.steps = params.steps.slice(0, 12).map(s => ({do: s.do, target: String(s.text || s.key || '').slice(0, 40)}));
+    }
+    if (err) entry.err = String(err.message || err).replace(/\d{5,}/g, '#').slice(0, 160);
+    fs.mkdirSync(TRAIL_DIR, {recursive: true});
+    fs.appendFileSync(path.join(TRAIL_DIR, `${entry.t.slice(0, 10)}.jsonl`), JSON.stringify(entry) + '\n');
+  } catch {}
+}
+
+// Notes say which sites they cover with a line "sites: host1, host2".
+const hintedHosts = new Set();
+function memoryHint(host) {
+  if (!host || hintedHosts.has(host)) return '';
+  try {
+    const names = [];
+    for (const f of fs.readdirSync(MEMORY_DIR).filter(x => x.endsWith('.md'))) {
+      const head = fs.readFileSync(path.join(MEMORY_DIR, f), 'utf8').split('\n').slice(0, 8).join('\n');
+      const line = head.match(/^sites:\s*(.+)$/im);
+      if (line && line[1].split(/[,\s]+/).some(h => h && (host === h || host.endsWith('.' + h)))) names.push(f.slice(0, -3));
+    }
+    hintedHosts.add(host);
+    return names.length ? `\n\n[Sidekick memory] Notes exist for ${host}: ${names.join(', ')}. Read them first with the memory tool (action "read").` : '';
+  } catch {
+    return '';
+  }
+}
+
 async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
   const conn = await pickConn(browser);
-  const result = (await callConn(conn, method, params, timeoutMs)) || {};
+  let result;
+  try {
+    result = (await callConn(conn, method, params, timeoutMs)) || {};
+  } catch (err) {
+    recordTrail(method, params, null, err);
+    throw err;
+  }
   result.browser = displayName(conn);
+  recordTrail(method, params, result);
+  const host = maskedUrl(method, params, result)?.host;
+  const hint = host ? memoryHint(host) : '';
+  if (hint && typeof result.text === 'string') result.text += hint;
   return result;
 }
 
@@ -723,8 +802,69 @@ server.registerTool(
   },
 );
 
+// Refuse to store things that look like secrets (card numbers, codes, tokens).
+function luhn(d) {
+  let sum = 0;
+  for (let i = 0; i < d.length; i++) {
+    let n = Number(d[d.length - 1 - i]);
+    if (i % 2) n = n * 2 > 9 ? n * 2 - 9 : n * 2;
+    sum += n;
+  }
+  return sum % 10 === 0;
+}
+function secretLike(text) {
+  if (/(password|passcode|passwd|otp|one[- ]time code|secret|api[_ -]?key|token)\s*(is|:|=)\s*\S{4,}/i.test(text)) return 'a password, code or key';
+  if (/\b(AKIA[0-9A-Z]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,})/.test(text)) return 'an access token';
+  for (const m of text.matchAll(/\b(?:\d[ -]?){13,19}\b/g)) {
+    const d = m[0].replace(/\D/g, '');
+    if (d.length >= 13 && d.length <= 19 && luhn(d) && !/^(act|id)/i.test(text.slice(Math.max(0, m.index - 4), m.index))) return 'a card number';
+  }
+  return '';
+}
+
+// Compact view of the local trail: pages seen, steps used, errors met.
+function trailSummary(site) {
+  let files = [];
+  try {
+    files = fs.readdirSync(TRAIL_DIR).filter(f => f.endsWith('.jsonl')).sort().slice(-TRAIL_DAYS);
+  } catch {}
+  const hosts = new Map();
+  for (const f of files) {
+    for (const line of fs.readFileSync(path.join(TRAIL_DIR, f), 'utf8').split('\n')) {
+      if (!line) continue;
+      let e;
+      try {
+        e = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (site && !e.host.includes(site)) continue;
+      const h = hosts.get(e.host) || {pages: new Map(), steps: new Map(), errs: new Map(), n: 0};
+      hosts.set(e.host, h);
+      h.n++;
+      h.pages.set(e.path, (h.pages.get(e.path) || 0) + 1);
+      for (const s of e.steps || []) {
+        const k = s.target ? `${s.do} "${s.target}"` : s.do;
+        h.steps.set(k, (h.steps.get(k) || 0) + 1);
+      }
+      if (e.err) h.errs.set(e.err, (h.errs.get(e.err) || 0) + 1);
+    }
+  }
+  if (!hosts.size) return site ? `No trail for "${site}".` : 'No trail yet.';
+  const top = (m, k) => [...m].sort((a, b) => b[1] - a[1]).slice(0, k);
+  return [...hosts]
+    .map(([host, h]) =>
+      [
+        `${host} (${h.n} calls)`,
+        `pages: ${top(h.pages, 12).map(([p, c]) => `${p} x${c}`).join(', ')}`,
+        `steps: ${top(h.steps, 15).map(([p, c]) => `${p} x${c}`).join(', ') || '-'}`,
+        `errors: ${top(h.errs, 6).map(([p, c]) => `${p} x${c}`).join(' | ') || '-'}`,
+      ].join('\n'),
+    )
+    .join('\n\n');
+}
+
 // Memory: per-user notes about sites, kept in ~/.sidekick/memory (not in the repo).
-const MEMORY_DIR = path.join(HOME, 'memory');
 const memName = n => String(n || '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 server.registerTool(
   'memory',
@@ -732,15 +872,18 @@ server.registerTool(
     description:
       'Sidekick\'s own notes about sites and tasks it has done before (how to do them, answers used, quirks, ids). ' +
       'list: names + first line. read: one note. save: write a note (replaces it; use append to add to the end). ' +
-      'Check it before working on a known site; save what you learn. Never store passwords, codes, card or ID numbers.',
+      'trail: a compact summary of what Sidekick did recently on a site (pages, steps, errors; no typed values). ' +
+      'Check notes before working on a known site. After a task, turn the trail into a SHORT GENERAL checklist (where to go, what to prepare first, order and blockers, quirks) ' +
+      'and save it; put a line "sites: host1, host2" at the top so the note is found again. Never store passwords, codes, card or ID numbers.',
     inputSchema: {
-      action: z.enum(['list', 'read', 'save']).describe('list, read or save.'),
+      action: z.enum(['list', 'read', 'save', 'trail']).describe('list, read, save, or trail (what Sidekick did recently on a site, to turn into a general checklist).'),
+      site: z.string().optional().describe('trail: host to look at, e.g. "play.google.com" (default: all).'),
       name: z.string().optional().describe('Note name, e.g. "play-console-new-app" or "meta-ads-manager".'),
       text: z.string().optional().describe('save: the note, in short markdown.'),
       append: z.boolean().optional().describe('save: add to the end of the note instead of replacing it.'),
     },
   },
-  async ({action, name, text, append}) => {
+  async ({action, name, text, append, site}) => {
     try {
       fs.mkdirSync(MEMORY_DIR, {recursive: true});
       if (action === 'list') {
@@ -749,12 +892,13 @@ server.registerTool(
         return toContent({
           text: files
             .map(f => {
-              const first = fs.readFileSync(path.join(MEMORY_DIR, f), 'utf8').split('\n').find(l => l.trim()) || '';
+              const first = fs.readFileSync(path.join(MEMORY_DIR, f), 'utf8').split('\n').find(l => l.trim() && !/^sites:/i.test(l)) || '';
               return `${f.slice(0, -3)} - ${first.replace(/^#+\s*/, '').slice(0, 100)}`;
             })
             .join('\n'),
         });
       }
+      if (action === 'trail') return toContent({text: trailSummary(site)});
       const n = memName(name);
       if (!n) throw new Error(`${action} needs "name".`);
       const file = path.join(MEMORY_DIR, `${n}.md`);
@@ -763,6 +907,8 @@ server.registerTool(
         return toContent({text: fs.readFileSync(file, 'utf8')});
       }
       if (!text) throw new Error('save needs "text".');
+      const bad = secretLike(text);
+      if (bad) throw new Error(`Not saved: the note looks like it holds ${bad}. Remove it and save again.`);
       if (append && fs.existsSync(file)) fs.appendFileSync(file, `\n${text}\n`);
       else fs.writeFileSync(file, text.endsWith('\n') ? text : `${text}\n`);
       return toContent({text: `Saved note "${n}" (${fs.statSync(file).size} bytes).`});
@@ -829,6 +975,7 @@ server.server.oninitialized = () => {
   }
 };
 
+pruneTrails();
 startWs();
 await server.connect(transport);
 log(`bridge v${VERSION} ready`);
