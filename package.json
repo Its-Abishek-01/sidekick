@@ -1,11 +1,12 @@
 {
   "name": "sidekick-mcp",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Fast AI browser control for Claude Code: Chrome extension + side panel + MCP bridge",
   "main": "bridge/server.js",
   "scripts": {
     "start": "node bridge/server.js",
-    "test": "node test/e2e.mjs && node test/agents.mjs",
+    "test": "node test/metaads.mjs && node test/e2e.mjs && node test/agents.mjs",
+    "rec-summary": "node scripts/rec-summary.mjs",
     "pair": "node bridge/server.js --print-code"
   },
   "keywords": [],

@@ -12,8 +12,8 @@
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
     </div>
     <div class="title">
-      <div class="titleRow"><strong id="name">Sidekick</strong><span id="ver" class="pill"></span></div>
-      <div class="connRow"><span id="dot" class="dot"></span><span id="conn" class="muted">…</span></div>
+      <div class="titleRow"><strong id="name">Sidekick</strong><span id="ver" class="pill"></span><span id="recBadge" class="recBadge" hidden>Recording</span></div>
+      <div class="connRow"><span id="dot" class="dot"></span><span id="conn" class="muted">â€¦</span></div>
     </div>
     <button id="pause" class="btn" title="Pause or resume this agent">Pause</button>
   </header>
@@ -43,6 +43,23 @@
     </form>
   </section>
 
+  <section id="rec" class="rec">
+    <div class="recRow">
+      <span id="recText" class="small muted">Record my work: off</span>
+      <button id="recToggle" class="btn small">Record my work</button>
+    </div>
+    <div id="recConfirm" class="recConfirm" hidden>
+      <div id="recConfirmText" class="small"></div>
+      <div class="recBtns"><button id="recStart" class="btn small primary" type="button">Start recording</button><button id="recCancel" class="btn small ghost" type="button">Cancel</button></div>
+    </div>
+    <div id="recTools" class="recBtns" hidden>
+      <button id="recSummary" class="btn small" type="button">Meta Ads summary</button>
+      <button id="recSave" class="btn small" type="button">Save log</button>
+      <button id="recClear" class="btn small ghost" type="button">Clear recording</button>
+    </div>
+    <pre id="recSummaryText" class="small recSummary" hidden></pre>
+  </section>
+
   <div class="logHead">
     <span class="muted label">Activity</span>
     <button id="clear" class="btn small ghost">Clear</button>
@@ -52,7 +69,7 @@
 
   <footer>
     <form id="noteForm">
-      <textarea id="note" rows="2" placeholder="Tell Claude something… (Enter to send)"></textarea>
+      <textarea id="note" rows="2" placeholder="Tell Claude somethingâ€¦ (Enter to send)"></textarea>
       <button class="btn primary" type="submit">Send</button>
     </form>
     <div id="pending" class="muted small"></div>
@@ -68,6 +85,10 @@
       <form id="repairForm">
         <input id="recode" placeholder="New pairing code" autocomplete="off" maxlength="12">
         <button class="btn small" type="submit">Pair</button>
+      </form>
+      <form id="recSitesForm">
+        <input id="recSites" placeholder="Recorder sites, e.g. adsmanager.facebook.com" autocomplete="off" spellcheck="false">
+        <button class="btn small" type="submit">Save</button>
       </form>
       <form id="portsForm">
         <input id="ports" placeholder="Ports (auto 17345-17354), e.g. 17345, 17346" autocomplete="off" spellcheck="false">

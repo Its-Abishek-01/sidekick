@@ -3,6 +3,7 @@
 // - Runs each agent's tool calls only against tabs in its own tab group.
 // - Feeds the side panel (agents, status, log, notes, pause, "Needs you").
 
+importScripts('metaads.js'); // Meta Ads vocabulary for the recorder (self.metaAds)
 const VERSION = chrome.runtime.getManifest().version;
 const DEFAULT_PORT = 17345;
 const MAX_AUTO_PORT = 17354;
@@ -18,6 +19,10 @@ const state = {
   configuredPorts: [], // explicit ports from Settings -> Ports
   log: [],
 };
+// Recorder ("Record my work"): opt-in, allowlisted sites, local log. See recorder.js.
+const REC_DEFAULT_SITES = ['adsmanager.facebook.com', 'business.facebook.com'];
+const REC_MAX = 5000;
+const rec = {on: false, sites: [...REC_DEFAULT_SITES], events: [], saveTimer: null, ctx: {}};
 let instanceId = null;
 let savedSessionData = {};
 
@@ -74,8 +79,8 @@ async function detectBrowser() {
 }
 
 const ready = Promise.all([
-  chrome.storage.session.get(['sessionData', 'log', 'selectedPort']),
-  chrome.storage.local.get(['instanceId', 'label', 'port', 'ports']),
+  chrome.storage.session.get(['sessionData', 'log', 'selectedPort', 'recOn']),
+  chrome.storage.local.get(['instanceId', 'label', 'port', 'ports', 'recSites', 'recLog']),
   detectBrowser(),
 ]).then(([s, l, name]) => {
   savedSessionData = s.sessionData || {};
@@ -84,6 +89,9 @@ const ready = Promise.all([
   state.label = l.label || '';
   state.configuredPorts = Array.isArray(l.ports) ? l.ports : [];
   state.selectedPort = s.selectedPort ?? l.port ?? state.configuredPorts[0] ?? DEFAULT_PORT;
+  rec.on = Boolean(s.recOn); // session storage: recording is off again after a browser restart
+  rec.sites = Array.isArray(l.recSites) && l.recSites.length ? l.recSites : [...REC_DEFAULT_SITES];
+  rec.events = Array.isArray(l.recLog) ? l.recLog : [];
   instanceId = l.instanceId;
   if (!instanceId) {
     instanceId = crypto.randomUUID();
@@ -119,7 +127,8 @@ function visibleSessions() {
 
 function updateBadge() {
   const list = [...sessions.values()];
-  const text = list.some(s => s.ask) ? '!' : list.some(s => s.conn === 'connected') ? '' : list.some(s => s.conn === 'connecting') ? '' : '·';
+  const text = list.some(s => s.ask) ? '!' : rec.on ? 'REC' : list.some(s => s.conn === 'connected') ? '' : list.some(s => s.conn === 'connecting') ? '' : '·';
+  if (text === 'REC') chrome.action.setBadgeBackgroundColor({color: '#dc2626'});
   chrome.action.setBadgeText({text});
 }
 
@@ -141,6 +150,7 @@ function broadcast() {
         label: state.label,
         selectedPort: state.selectedPort,
         configuredPorts: state.configuredPorts,
+        rec: {on: rec.on, count: rec.events.length, sites: rec.sites},
         log: state.log,
         sessions: vis.map(s => ({
           port: s.port,
@@ -1275,6 +1285,98 @@ function targetSession(portNum) {
   return sessions.get(portNum ?? state.selectedPort) || visibleSessions()[0];
 }
 
+// ---------------------------------------------------------------- recorder --
+const REC_ID_SEGMENT = /^(\d{4,}|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{20,})$/i;
+
+function recSiteAllowed(url) {
+  try {
+    const h = new URL(url).hostname;
+    return rec.sites.some(x => h === x || h.endsWith('.' + x));
+  } catch {
+    return false;
+  }
+}
+
+function recWhere(url) {
+  const u = new URL(url);
+  const segs = u.pathname.split('/').filter(Boolean).map(x => (REC_ID_SEGMENT.test(x) ? ':id' : x.slice(0, 40)));
+  return {host: u.hostname, path: '/' + segs.slice(0, 8).join('/')};
+}
+
+function recAdd(ev) {
+  // Meta Ads tagging: fixed vocabulary only (step, level, topic, pick), URLs cut to host/path/utm.
+  try {
+    if (ev.value && !String(ev.value).startsWith('[')) {
+      const u = self.metaAds.urlInfo(ev.value);
+      if (u) {
+        ev.value = u.value;
+        if (u.utm) ev.utmFound = u.utm;
+      } else {
+        ev.value = String(ev.value).slice(0, 60);
+      }
+    }
+    const meta = self.metaAds.classify(ev, rec.ctx);
+    if (meta) ev.meta = ev.utmFound ? {...meta, utm: ev.utmFound} : meta;
+    delete ev.utmFound;
+  } catch {}
+  rec.events.push(ev);
+  if (rec.events.length > REC_MAX) rec.events.splice(0, rec.events.length - REC_MAX);
+  clearTimeout(rec.saveTimer);
+  rec.saveTimer = setTimeout(() => chrome.storage.local.set({recLog: rec.events}), 1500);
+  broadcast();
+}
+
+async function recInject(tabId) {
+  try {
+    await chrome.scripting.executeScript({target: {tabId, allFrames: true}, files: ['recorder.js']});
+  } catch {}
+}
+
+async function recSetOn(on) {
+  rec.on = on;
+  await chrome.storage.session.set({recOn: on});
+  const tabs = await chrome.tabs.query({});
+  for (const t of tabs) {
+    if (!t.url || !recSiteAllowed(t.url)) continue;
+    if (on) recInject(t.id);
+    else chrome.tabs.sendMessage(t.id, {type: 'recState', on: false}).catch(() => {});
+  }
+  updateBadge();
+  broadcast();
+}
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== 'rec' || !rec.on) return;
+  const url = sender.tab?.url;
+  if (!url || !recSiteAllowed(url)) return; // re-check here, never trust the page script
+  const ev = msg.ev || {};
+  try {
+    recAdd({
+      t: Number(ev.t) || Date.now(),
+      kind: ['click', 'change'].includes(ev.kind) ? ev.kind : 'click',
+      ...recWhere(url),
+      role: String(ev.role || '').slice(0, 30),
+      label: String(ev.label || '').slice(0, 60),
+      ...(ev.value != null ? {value: String(ev.value).slice(0, 400)} : {}),
+    });
+  } catch {}
+});
+
+function recPage(d) {
+  if (!rec.on || d.frameId !== 0 || !recSiteAllowed(d.url)) return;
+  try {
+    recAdd({t: Date.now(), kind: 'page', ...recWhere(d.url)});
+  } catch {}
+  recInject(d.tabId);
+}
+chrome.webNavigation.onCompleted.addListener(recPage);
+chrome.webNavigation.onHistoryStateUpdated.addListener(d => {
+  if (!rec.on || d.frameId !== 0 || !recSiteAllowed(d.url)) return;
+  try {
+    recAdd({t: Date.now(), kind: 'page', ...recWhere(d.url)});
+  } catch {}
+});
+
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'panel') return;
   panels.add(port);
@@ -1387,6 +1489,37 @@ chrome.runtime.onConnect.addListener(port => {
         }
         break;
       }
+      case 'recStart':
+        await recSetOn(true);
+        addLog(s || getSession(state.selectedPort), 'sys', 'Recording started');
+        break;
+      case 'recStop':
+        await recSetOn(false);
+        addLog(s || getSession(state.selectedPort), 'sys', 'Recording stopped');
+        break;
+      case 'recSites': {
+        const sites = String(msg.sites || '')
+          .split(/[\s,;]+/)
+          .map(x => x.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
+          .filter(x => /^[a-z0-9.-]+$/.test(x));
+        rec.sites = sites.length ? [...new Set(sites)] : [...REC_DEFAULT_SITES];
+        await chrome.storage.local.set({recSites: rec.sites});
+        broadcast();
+        break;
+      }
+      case 'recExport':
+        await chrome.storage.local.set({recLog: rec.events});
+        port.postMessage({type: 'recLog', events: rec.events, person: state.label || state.browserName, summary: self.metaAds.summarize(rec.events)});
+        break;
+      case 'recSummary':
+        port.postMessage({type: 'recSummary', text: self.metaAds.summaryText(self.metaAds.summarize(rec.events))});
+        break;
+      case 'recClear':
+        rec.events = [];
+        rec.ctx = {};
+        await chrome.storage.local.set({recLog: []});
+        broadcast();
+        break;
       case 'clear':
         state.log = [];
         persist();

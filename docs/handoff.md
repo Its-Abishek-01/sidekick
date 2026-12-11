@@ -123,6 +123,51 @@ git). Read before working on Play Console, Meta Ads, GitHub, WhatsApp Web;
 save new learnings. Mass Estate Play setup is half done: see the note
 `play-console-new-app`.
 
+## Recorder (built, v0.1.7, uncommitted until the user says commit)
+
+Files: `extension/recorder.js` (page side), `extension/metaads.js` (Meta tags +
+summary, plain script), `extension/background.js` (recorder section,
+`importScripts('metaads.js')`, messages `recStart/recStop/recSites/recExport/
+recSummary/recClear`), panel files, `scripts/rec-summary.mjs`,
+`test/metaads.mjs`, `test/fixture/rec.html`, recorder check in `test/e2e.mjs`.
+The e2e timeout is fixed (test bugs, see progress 2026-12-11). Privacy design is
+in CLAUDE.md "Recorder is a separate, opt-in mode". Next: try it on a real
+Ads Manager session, check which labels Meta really uses (the tag rules are
+English label regexes in `metaads.js`), then the fleet idea below.
+
+**Fleet idea (user, 2026-12-11):** install on several PCs, leave recording for
+days, collect the files, then an agent that is given only a prompt + image and
+sets the ad up, stopping for human approval at Publish. Proposed: collect logs
+into one shared folder / small collector, `rec-summary` per PC, merge into one
+saved workflow, then a "poster" agent that follows it.
+
+## Recorder: what to capture for Meta Ads (user's goal)
+
+The user shared a Meta AI chat (https://www.meta.ai/share/c/NbwGjo1BHh): a
+guide to set up, track, run and report Meta ads for an agency. Recorder should
+help with this, not every point. Make the captured information Meta-focused:
+- Stage and order: Business Portfolio / Page / Instagram / WhatsApp / ad
+  account / payment / domain checks; then Create -> objective (Awareness,
+  Traffic, Engagement, Leads, App promotion, Sales) -> budget level (campaign
+  vs ad set) and daily vs lifetime -> Special Ad Category -> Advantage+
+  audience and placements -> schedule/optimization event -> ad creative (primary
+  text, headline, destination, CTA) -> UTMs -> preview -> Publish.
+- Naming patterns people use (campaign/ad set/ad names are safe values to keep).
+- Tracking: Events Manager, pixel events (PageView, ViewContent, AddToCart,
+  InitiateCheckout, Purchase, Lead, CompleteRegistration), Conversions API,
+  Test Events, UTMs (utm_source=meta, utm_medium=paid, utm_campaign,
+  utm_content).
+- Lead follow-up: WhatsApp labels (New, Replied, Qualified, Won, Lost; Lead,
+  Follow up, New order, Pending payment, Paid, Order complete).
+- Reporting columns: Campaign, Ad Set, Ad, Amount spent, Results, Cost per
+  result, Purchase ROAS, Reach, Link clicks, Frequency, Impressions.
+- Rules from the guide worth keeping in the later checklist: do not edit a
+  new ad set during learning; change one thing at a time; fix order = tracking,
+  offer, creative, budget; Claude proposes, a human approves and publishes
+  (never publish without approval); never invent prices/offers
+  ("[PRICE - TO CONFIRM]").
+Done in v0.1.7: stage tagging of recorded events and a summary mapped onto this order.
+
 ## Roadmap after that
 
 1. Make the daily Ads Manager report a saved one-command workflow.

@@ -102,6 +102,7 @@ async function check(name, fn) {
     results.push(['PASS', name]);
   } catch (e) {
     results.push(['FAIL', name, e.message.split('\n').slice(0, 6).join('\n')]);
+    if (process.env.DBG) console.log(e.stack);
   }
 }
 
@@ -394,6 +395,94 @@ await check('memory: save refuses secrets, accepts a general note, hints on a kn
   assert.match(o.text, /\[Sidekick memory\] Notes exist for 127\.0\.0\.1: local-test-site/);
   const o2 = await tool('open', {url: `${BASE}/index.html`}, 'open known site again');
   assert.doesNotMatch(o2.text, /\[Sidekick memory\]/, 'hint only once per site');
+});
+
+await check('recorder: opt-in, allowlisted, keeps clicks and safe values only', async () => {
+  const events = () => sw.evaluate(() => rec.events);
+  await panel.bringToFront();
+  await panel.evaluate(() => (document.getElementById('settings').open = true));
+  await panel.$eval('#recSites', e => (e.value = '127.0.0.1')); // field is prefilled with the default sites
+  await panel.click('#recSitesForm button');
+  await panel.waitForFunction(() => document.getElementById('recText').textContent.includes('127.0.0.1') || document.getElementById('recSites').value.includes('127.0.0.1'));
+  // Off by default: nothing is recorded.
+  const page = await browser.newPage();
+  await page.goto(`${BASE}/rec.html`);
+  await page.click('#save');
+  assert.equal((await events()).length, 0, 'must not record before opt-in');
+  // Opt in through the inline confirmation (newPage() fronted the fixture tab; a click on a
+  // background tab hangs in puppeteer, so bring the panel forward first).
+  await panel.bringToFront();
+  await panel.click('#recToggle');
+  await panel.waitForSelector('#recConfirm:not([hidden])');
+  assert.match(await panel.$eval('#recConfirmText', e => e.textContent), /never recorded/);
+  await panel.click('#recStart');
+  await panel.waitForSelector('#recBadge:not([hidden])');
+  await page.bringToFront();
+  await page.reload();
+  await page.waitForFunction(() => document.readyState === 'complete');
+  for (let i = 0; i < 50 && !(await events()).some(e => e.kind === 'page'); i++) await new Promise(r => setTimeout(r, 100));
+  await new Promise(r => setTimeout(r, 500));
+  await page.type('#cn', 'Spring sale');
+  await page.type('#pw', 'hunter2pass');
+  await page.type('#em', 'someone@example.com');
+  await page.focus('#obj');
+  await page.keyboard.press('ArrowDown');
+  await page.focus('#bt');
+  await page.keyboard.press('ArrowDown');
+  await page.click('#pl');
+  await page.focus('#cta');
+  await page.keyboard.press('ArrowDown');
+  await page.type('#url', 'https://a.co/x?utm_source=meta&utm_medium=paid&tok=zed9');
+  await page.click('#save');
+  await page.click('#lead');
+  let ev = [];
+  for (let i = 0; i < 50; i++) {
+    ev = await events();
+    if (ev.some(e => e.label === '[in list]')) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  const by = l => ev.find(e => e.label === l);
+  assert.equal(by('Campaign name')?.value, 'Spring sale');
+  assert.equal(by('Password')?.value, '[not recorded]');
+  assert.equal(by('Email')?.value, '[not recorded]');
+  assert.equal(by('Objective')?.value, 'Leads');
+  // Meta Ads tagging: fixed vocabulary only, URLs cut to host/path/utm.
+  assert.deepEqual([by('Objective').meta.step, by('Objective').meta.pick, by('Objective').meta.level], ['objective', 'Leads', 'campaign']);
+  assert.equal(by('Campaign name').meta.pattern, '{text}');
+  assert.equal(by('Budget type').meta.pick, 'daily');
+  assert.ok(ev.some(e => e.meta?.topic === 'placements' && e.meta.pick === 'Instagram Stories' && e.meta.on === 'on'));
+  assert.equal(by('Call to action').meta.pick, 'Learn more');
+  assert.equal(by('Website URL').value, 'a.co/x?utm_source=meta&utm_medium=paid');
+  assert.equal(by('Website URL').meta.utm.utm_medium, 'paid');
+  assert.doesNotMatch(JSON.stringify(ev), /zed9|tok=/);
+  const sum = await sw.evaluate(() => self.metaAds.summarize(rec.events));
+  assert.equal(sum.settings.objective, 'Leads');
+  assert.equal(sum.settings.budget.type, 'daily');
+  assert.equal(sum.settings.cta, 'Learn more');
+  assert.deepEqual(sum.settings.placements.on, ['Instagram Stories']);
+  assert.ok(sum.steps.find(s => s.id === 'objective').state === 'seen');
+  assert.ok(ev.some(e => e.kind === 'click' && e.label === 'Save draft'));
+  assert.ok(ev.some(e => e.kind === 'click' && e.label === '[in list]'));
+  const all = JSON.stringify(ev);
+  assert.doesNotMatch(all, /hunter2pass|someone@example|Priya/);
+  assert.ok(ev.every(e => e.host === '127.0.0.1' && !('query' in e) && !e.path?.includes('?')));
+  // Claude's own (synthetic) clicks are not recorded.
+  const n = ev.length;
+  await page.evaluate(() => document.getElementById('save').click());
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal((await events()).length, n, 'synthetic clicks must not be recorded');
+  // Stop: nothing more is recorded.
+  await panel.bringToFront();
+  await panel.click('#recToggle');
+  await panel.waitForSelector('#recBadge', {hidden: true});
+  await page.bringToFront();
+  await page.click('#save');
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal((await events()).length, n, 'must not record after stop');
+  await panel.bringToFront();
+  await panel.click('#recClear');
+  await panel.waitForFunction(() => document.getElementById('recTools').hidden);
+  await page.close();
 });
 
 // --------------------------------------------------------------- report --

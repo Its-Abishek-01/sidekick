@@ -141,6 +141,31 @@ a private repo of your own if you want history and backup).
 - **Safety:** `save` refuses text that looks like a password, one-time code,
   token or card number.
 
+## Record my work (opt-in, v0.1.7)
+
+A separate mode for watching how a person does a task (for example setting up
+a Meta ad) so Claude can learn the steps later. Not Claude acting.
+
+- Off by default and after every browser restart. Switch it on in the side
+  panel ("Record my work" -> confirm). A red `REC` badge shows while it runs.
+- Only on the allowed sites (default `adsmanager.facebook.com`,
+  `business.facebook.com`; change under Settings -> Recorder sites).
+- Records your clicks (control label) and field entries. Never passwords, card
+  or bank numbers, ID/tax numbers, codes, personal fields (email, phone, names,
+  messages, notes), values over 60 characters, or text inside lists/tables.
+  URLs are cut to host + path (ids masked) + `utm_*` values.
+- **Meta Ads tags:** each event gets a fixed-vocabulary tag (step, level
+  campaign / ad set / ad, topic, pick): objective, budget type and level,
+  special ad category, placements, CTA, destination, UTMs, naming pattern
+  (`{text} - {date}`), pixel events, report columns.
+- **Meta Ads summary** (panel button, and inside the saved file) maps the
+  recording onto the Meta order: accounts -> create -> objective -> budget ->
+  special category -> audience/placements -> schedule/optimization -> creative
+  -> UTMs -> preview -> publish, marking skipped and out-of-order steps.
+  Publishing is always a human decision.
+- The log stays on this PC. "Save log" downloads JSON tagged with the browser
+  name; `npm run rec-summary -- file.json` prints the summary of a saved log.
+
 ## Several agents at once (different ports, isolated sites)
 
 You can run multiple AI agents at the same time (e.g. Claude Code on one site

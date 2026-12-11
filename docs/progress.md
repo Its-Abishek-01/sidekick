@@ -28,6 +28,11 @@ Agreed limits (keep them):
 - No bulk messaging leads via WhatsApp Web (ban risk; suggest the WhatsApp
   Business API instead).
 
+## Status (2026-12-11)
+
+**Recorder (extension v0.1.7):** opt-in "Record my work" with Meta Ads
+tagging and summary is built and passes the tests (see session log 2026-12-11).
+
 ## Status (2026-12-10)
 
 **Working, tested, committed.** v0.1.0.
@@ -213,3 +218,15 @@ unusual custom widgets, iframes).
   accent instead of orange; new blue compass icon (`scripts/make-icons.mjs`).
   Element ids unchanged so tests still pass. Reload the extension and check
   the pill reads v0.1.6.
+- **2026-12-11 (13)** - Recorder finished (extension + package v0.1.7). Fixed
+  the failing e2e check: it was a test bug (the Recorder sites field is
+  prefilled, so typing appended to it and 127.0.0.1 was never allowed; and a
+  click on the panel while the fixture tab was in front hangs puppeteer, so
+  `panel.bringToFront()` first). Added `extension/metaads.js`: tags events with
+  a fixed vocabulary (step, level, topic, pick, name pattern), reduces URLs to
+  host/path/`utm_*`, and `summarize()` maps a recording onto the Meta Ads order
+  (seen / skipped / out of order, plus objective, budget, placements, CTA, UTMs,
+  tracking events, report columns). Panel button "Meta Ads summary", summary
+  inside "Save log", `npm run rec-summary -- file.json`. Tests: new
+  `test/metaads.mjs` (unit) and the recorder e2e check now covers tagging and
+  URL cutting. Rules added to CLAUDE.md / AGENTS.md. Not committed yet.

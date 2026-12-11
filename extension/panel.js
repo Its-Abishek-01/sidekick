@@ -3,6 +3,7 @@ let port;
 let currentState = null;
 let activeSession = null;
 let lastLogKey = '';
+let recState = {on: false, count: 0, sites: []};
 
 const GROUP_HEX = {
   orange: '#f97316',
@@ -19,6 +20,8 @@ function connectPort() {
   port = chrome.runtime.connect({name: 'panel'});
   port.onMessage.addListener(msg => {
     if (msg.type === 'state') render(msg.state);
+    else if (msg.type === 'recLog') downloadRecording(msg);
+    else if (msg.type === 'recSummary') showSummary(msg.text);
   });
   port.onDisconnect.addListener(() => setTimeout(connectPort, 500));
 }
@@ -105,6 +108,18 @@ function render(s) {
         : `${agent} hasn't picked a browser yet (${active.browsers.join(', ')}).`;
     $('use').hidden = Boolean(active.claudeHere);
   }
+
+  recState = s.rec || recState;
+  $('recBadge').hidden = !recState.on;
+  $('rec').classList.toggle('on', recState.on);
+  $('recText').textContent = recState.on
+    ? `Recording: ${recState.count} step${recState.count === 1 ? '' : 's'} on ${recState.sites.join(', ')}`
+    : recState.count
+      ? `Record my work: off (${recState.count} saved steps)`
+      : 'Record my work: off';
+  $('recToggle').textContent = recState.on ? 'Stop recording' : 'Record my work';
+  $('recTools').hidden = !recState.count;
+  if (document.activeElement !== $('recSites')) $('recSites').value = (recState.sites || []).join(', ');
 
   const paused = Boolean(active?.paused);
   $('pause').textContent = paused ? 'Resume' : 'Pause';
@@ -218,3 +233,41 @@ $('portsForm').addEventListener('submit', e => {
   $('ports').blur();
 });
 $('scanPorts').addEventListener('click', () => port.postMessage({type: 'scan'}));
+
+// ---- Recorder (opt-in "Record my work") ----
+function showSummary(text) {
+  $('recSummaryText').textContent = text;
+  $('recSummaryText').hidden = false;
+}
+function downloadRecording({events, person, summary}) {
+  const safe = String(person || 'browser').replace(/[^\w-]+/g, '-').slice(0, 30);
+  const blob = new Blob([JSON.stringify({person, saved: new Date().toISOString(), summary, events}, null, 2)], {type: 'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `sidekick-recording-${safe}-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$('recToggle').addEventListener('click', () => {
+  if (recState.on) return port.postMessage({type: 'recStop'});
+  $('recConfirmText').textContent = `Sidekick will record your clicks and field entries on ${recState.sites.join(', ')} and save them on this PC. Passwords, card numbers, codes, personal fields, messages and lists are never recorded. Tell anyone who shares this computer.`;
+  $('recConfirm').hidden = false;
+});
+$('recStart').addEventListener('click', () => {
+  $('recConfirm').hidden = true;
+  port.postMessage({type: 'recStart'});
+});
+$('recCancel').addEventListener('click', () => ($('recConfirm').hidden = true));
+$('recSummary').addEventListener('click', () => {
+  if (!$('recSummaryText').hidden) return ($('recSummaryText').hidden = true);
+  port.postMessage({type: 'recSummary'});
+});
+$('recSave').addEventListener('click', () => port.postMessage({type: 'recExport'}));
+$('recClear').addEventListener('click', () => port.postMessage({type: 'recClear'}));
+$('recSitesForm').addEventListener('submit', e => {
+  e.preventDefault();
+  port.postMessage({type: 'recSites', sites: $('recSites').value});
+  $('recSites').blur();
+});

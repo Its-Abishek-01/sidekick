@@ -18,7 +18,8 @@ the user's preferences). Then `docs/progress.md` and `docs/architecture.md`.
 | `extension/background.js` | MV3 service worker: multi-port sessions, tool methods, per-agent tab groups, navigation, settle, table loop, downloads, debugger input. |
 | `extension/content.js` | Page script (isolated world): page view, refs, fill/click, tables, change diff. |
 | `extension/panel.*` | Side panel UI (agent switcher, port settings, status, log, notes, pause, Needs you). |
-| `test/e2e.mjs`, `test/agents.mjs`, `test/multi.mjs` | End-to-end tests (real browsers, headless). `test/fixture/` = local test pages. |
+| `extension/recorder.js`, `extension/metaads.js` | Opt-in recorder (page side) and Meta Ads tagging/summary vocabulary (plain script, also used by `scripts/rec-summary.mjs`). |
+| `test/metaads.mjs`, `test/e2e.mjs`, `test/agents.mjs`, `test/multi.mjs` | End-to-end tests (real browsers, headless). `test/fixture/` = local test pages. |
 
 Plain JavaScript (ES modules), no build step. Node >= 20. Windows.
 
@@ -47,6 +48,16 @@ browser; bridge changes need a new AI session.
   CAPTCHA workarounds; confirm with the user before Submit / Pay / Delete /
   Publish or sending any message.
 - When more than one browser is connected, never guess which one to use.
+- **Recorder is a separate, opt-in mode (not Claude acting):** "Record my work"
+  is off by default and after every browser restart; only on allowlisted sites
+  (default adsmanager.facebook.com, business.facebook.com); only real user input
+  (`isTrusted`, so Claude's own actions are not recorded); the background
+  re-checks the site. Never records passwords, card/bank/ID numbers, codes,
+  personal fields (email, phone, names, messages, notes), values over 60
+  characters, or text inside lists/tables/chats (`[in list]`). URLs are cut to
+  host + masked path + `utm_*` only. The log stays on this PC (`recLog`, max
+  5000); "Save log" is a manual download. `extension/metaads.js` only tags with
+  a fixed vocabulary and never adds page text. Keep these rules when changing it.
 - Commit directly on `main` (no feature branches), only when the user asks.
 - Update `docs/progress.md` (status + session log) and `docs/handoff.md`
   when a piece of work is finished; keep `README.md` in sync with tool

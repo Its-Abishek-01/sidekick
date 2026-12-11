@@ -112,3 +112,11 @@ footer { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; f
 .row { display: flex; gap: 8px; justify-content: space-between; }
 #settings form { margin-top: 6px; }
 summary { cursor: pointer; }
+
+.recBadge { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--err); color: #fff; white-space: nowrap; }
+.rec { padding: 8px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.recRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.recConfirm { border: 1px solid var(--err); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.recBtns { display: flex; gap: 8px; }
+.rec.on .recRow .small { color: var(--err); font-weight: 600; }
+.recSummary { white-space: pre-wrap; margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: rgba(127,127,127,.12); max-height: 220px; overflow: auto; font: inherit; }
