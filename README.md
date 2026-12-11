@@ -198,6 +198,12 @@ $env:HEADFUL=1; npm test # watch it run
 node scripts/make-icons.mjs
 ```
 
+Optional, read-only Meta Ads mapping (needs your own Meta app and a read-only
+user token in the environment variable `META_ADS_TOKEN`; it only makes GET
+calls and saves private files under `~/.sidekick/meta-map/`):
+`node scripts/meta-map.mjs --check`, `node scripts/meta-map.mjs`,
+`node scripts/meta-report.mjs`.
+
 After editing extension files, click the reload icon on the extension in
 `chrome://extensions`. Settings: `SIDEKICK_PORT` (default 17345) and
 `SIDEKICK_HOME` (default `~/.sidekick`, holds the pairing code).

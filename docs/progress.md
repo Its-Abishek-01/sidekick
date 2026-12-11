@@ -230,3 +230,16 @@ unusual custom widgets, iframes).
   inside "Save log", `npm run rec-summary -- file.json`. Tests: new
   `test/metaads.mjs` (unit) and the recorder e2e check now covers tagging and
   URL cutting. Rules added to CLAUDE.md / AGENTS.md. Not committed yet.
+- **2026-12-11 (14)** - Meta Ads mapping, read-only (no code in the extension).
+  Three scripts: `scripts/meta-map.mjs` (token from env `META_ADS_TOKEN`, only
+  GET calls; portfolios -> ad accounts -> campaigns, ad sets, ads, 30-day
+  insights; saves private JSON in `~/.sidekick/meta-map/<date>/`, throttled,
+  resumable with `--resume`), `scripts/meta-report.mjs` (offline report.md +
+  campaigns.csv) and `scripts/meta-extend-token.ps1` (turns a short user token
+  into a ~60 day one; the app secret is typed into a hidden prompt, never
+  printed). Result for the user's account: 115 portfolios, 16 with ads, 58 ad
+  accounts, 3,114 campaigns, 249 that spent in 30 days. Findings and recipes
+  live in the private memory repo (`sidekick-memory`), not here. Decision by
+  the user: the API stays read-only (no `ads_management` token); ad work is
+  browser-only and suggest-only. Rate limits: a new dev-mode app has a low quota
+  (error 4), so one run per hour with pauses.
