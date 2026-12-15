@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.13';
+const VERSION = '0.1.14';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -187,6 +187,12 @@ function startWs(port = EXPLICIT_PORT || BASE_PORT) {
         conns.set(id, conn);
         for (const t of msg.notes || []) notes.push({text: String(t), from: displayName(conn)});
         safeSend(ws, {type: 'welcome', version: VERSION, port: activePort, agent: agentName()});
+        for (const [pid, p] of pending) {
+          if (p.conn || p.connId !== id) continue;
+          clearTimeout(p.grace);
+          p.conn = conn;
+          if (!(msg.running || []).includes(pid)) safeSend(ws, {type: 'call', id: pid, method: p.method, params: p.params});
+        }
         log(`${displayName(conn)} connected (extension v${msg.version})`);
         broadcastState();
         for (const w of connectWaiters) w();
@@ -232,6 +238,17 @@ function startWs(port = EXPLICIT_PORT || BASE_PORT) {
       log(`${labelOf(conn)} disconnected`);
       for (const [id, p] of pending) {
         if (p.conn !== conn) continue;
+        if (p.method === 'ask_user') {
+          // The user may still be answering: give the extension 45 s to reconnect
+          // (a sleeping MV3 worker does this) and then hand the question back to it.
+          p.conn = null;
+          p.grace = setTimeout(() => {
+            clearTimeout(p.timer);
+            p.reject(new Error(`${labelOf(conn)} disconnected while waiting for the user (browser closed or extension reloaded).`));
+            pending.delete(id);
+          }, 45_000);
+          continue;
+        }
         clearTimeout(p.timer);
         p.reject(new Error(`${labelOf(conn)} disconnected (browser closed or extension reloaded).`));
         pending.delete(id);
@@ -330,7 +347,7 @@ function callConn(conn, method, params = {}, timeoutMs = 90_000) {
       pending.delete(id);
       reject(new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s waiting for ${displayName(conn)} (${method}).`));
     }, timeoutMs);
-    pending.set(id, {resolve, reject, timer, conn});
+    pending.set(id, {resolve, reject, timer, conn, connId: conn.id, method, params});
     safeSend(conn.ws, {type: 'call', id, method, params});
   });
 }
@@ -565,7 +582,25 @@ const target = {
   role: z.string().optional().describe('With text: restrict to a role, e.g. "button", "link", "textbox".'),
 };
 
-const Step = z.object({
+// Models often write the step name differently ("key" for "press", "type" for
+// "fill"). Accept the common ones instead of failing a whole batch.
+const DO_ALIAS = {key: 'press', keypress: 'press', press_key: 'press', type: 'fill', input: 'fill', select: 'fill', choose: 'fill', tap: 'click', open: 'goto', navigate: 'goto', tick: 'check', untick: 'uncheck'};
+function normalizeStep(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return s;
+  const o = {...s};
+  if (typeof o.do === 'string') o.do = DO_ALIAS[o.do.toLowerCase()] || o.do.toLowerCase();
+  if (o.do === 'press' && !o.key && typeof o.value === 'string') {
+    o.key = o.value;
+    delete o.value;
+  }
+  if (o.do === 'goto' && !o.url && typeof o.value === 'string') {
+    o.url = o.value;
+    delete o.value;
+  }
+  return o;
+}
+
+const StepShape = z.object({
   do: z
     .enum(['click', 'fill', 'set', 'check', 'uncheck', 'press', 'hover', 'focus', 'scroll', 'upload', 'wait', 'goto', 'back', 'reload'])
     .describe('Action to run. set fills many fields by label in one step (see fields).'),
@@ -592,6 +627,7 @@ const Step = z.object({
   ask: z.string().optional().describe('Saved routines only: this step needs the user\'s OK first (say why, e.g. "Tracking section: pixel and events"). It is skipped on run unless included.'),
   section: z.string().optional().describe('Saved routines only: group name; each group runs as its own act, and groups can be run on their own.'),
 });
+const Step = z.preprocess(normalizeStep, StepShape);
 
 server.registerTool(
   'open',

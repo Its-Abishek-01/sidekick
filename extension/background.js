@@ -306,6 +306,7 @@ async function connectPort(port, isProbe = false) {
         label: state.label,
         focused: Boolean(win?.focused),
         notes: s.notes.map(n => n.text),
+        running: [...(s.running || [])],
       }),
     );
   };
@@ -325,6 +326,8 @@ async function connectPort(port, isProbe = false) {
       if (sessions.get(state.selectedPort)?.conn !== 'connected') state.selectedPort = s.port;
       setConn(s, 'connected');
       addLog(s, 'sys', `${s.agent} connected (:${s.port})`);
+      for (const m of s.unsent?.values() || []) send(s, m);
+      s.unsent?.clear();
       // Probe the next port right away in case another agent is waiting.
       connectAll(false);
     } else if (msg.type === 'agent') {
@@ -419,6 +422,7 @@ async function runCall(s, {id, method, params}) {
   await ready;
   let result;
   const t0 = Date.now();
+  (s.running ||= new Set()).add(id);
   try {
     const fn = METHODS[method];
     if (!fn) throw new Error(`Unknown method ${method}`);
@@ -445,7 +449,11 @@ async function runCall(s, {id, method, params}) {
     }
   }
   setActivity(s, s.paused ? 'Paused' : `Idle - waiting for ${s.agent}`);
-  send(s, {type: 'result', id, result});
+  s.running.delete(id);
+  // If the socket dropped meanwhile (service worker restart, Brave), keep the
+  // answer and send it as soon as the bridge is back.
+  if (s.ws?.readyState === WebSocket.OPEN) send(s, {type: 'result', id, result});
+  else (s.unsent ||= new Map()).set(id, {type: 'result', id, result});
 }
 
 async function waitIfPaused(s) {

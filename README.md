@@ -128,6 +128,14 @@ the tab you were on. Grids that only draw the rows and columns on screen
 the browser's "debugging this browser" bar may flash; asking for only the
 `columns` you need keeps this short.
 
+## Forgiving steps and dropped connections
+
+- Step names are forgiving: `key` works as `press`, `type`/`input`/`select` as
+  `fill`, `tap` as `click`, `open`/`navigate` as `goto`.
+- If the browser connection drops while `ask_user` is waiting (for example a
+  sleeping extension worker), the question is kept for 45 s and the answer is
+  delivered when the browser reconnects.
+
 ## Learned locators
 
 When a step finds a control by its text or label (`click`, `check`, `set` ...),

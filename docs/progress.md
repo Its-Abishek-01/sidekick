@@ -297,3 +297,14 @@ unusual custom widgets, iframes).
   separate acts, skips and lists `ask` steps unless `include`, `sections` picks
   groups, `show` prints a playbook, `list site=`; opening a site mentions its
   routines. Fixture button `#saveDraft`; tests 39/39.
+- **2026-12-15 (20)** - Step (e), small fixes (v0.1.14). Step names: `do` aliases
+  (`key`/`keypress` -> press, `type`/`input`/`select` -> fill, `tap` -> click,
+  `open`/`navigate` -> goto, `tick`/`untick` -> check/uncheck; `press` takes its
+  key from `value` too) so one wrong word no longer fails a batch. `ask_user`
+  and dropped connections: could NOT reproduce the Brave disconnect (a headless
+  Brave probe stayed connected for 65 s of waiting), so the fix is defensive:
+  the bridge keeps a pending `ask_user` for 45 s when the socket drops and
+  re-binds it when the same browser reconnects (re-sending the question if the
+  extension no longer has it; the hello message lists running call ids), and
+  the extension keeps a finished answer until it can send it. e2e: dropped
+  socket during `ask_user`, aliases; 41/41.

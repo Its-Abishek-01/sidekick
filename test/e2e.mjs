@@ -271,6 +271,19 @@ await check('ask_user waits for the user in the panel', async () => {
   assert.match(r.text, /The user answered: signed in/);
 });
 
+await check('ask_user survives a dropped connection: the question stays and the answer arrives', async () => {
+  const pending = tool('ask_user', {message: 'Sign in, then click Done (connection will drop)', timeoutSec: 60}, 'ask_user + reconnect');
+  await panel.waitForSelector('#ask:not([hidden])');
+  await sw.evaluate(() => [...sessions.values()].forEach(s => s.ws?.close())); // like a sleeping worker / Brave
+  await new Promise(r => setTimeout(r, 300));
+  await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('connected to'), {timeout: 15000});
+  await panel.waitForSelector('#ask:not([hidden])');
+  await panel.type('#askReply', 'back again');
+  await panel.click('#askForm button');
+  const r = await pending;
+  assert.match(r.text, /The user answered: back again/);
+});
+
 await check('run_js', async () => {
   const r = await tool('run_js', {code: 'return document.title + " / " + location.hash'}, 'run_js');
   assert.match(r.text, /Demo Developer Console/);
@@ -514,6 +527,16 @@ await check('playbook: sections, ask-first steps are skipped and listed, then in
   const miss = await tool('workflow', {action: 'run', name: 'e2e-playbook', args: {headline: 'x'}}, 'missing arg');
   assert.ok(miss.isError && /Missing args: budget/.test(miss.text));
   await tool('workflow', {action: 'delete', name: 'e2e-playbook'}, 'delete playbook');
+});
+
+await check('steps: "key" works as "press", "type" as "fill"', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open for aliases');
+  await tool('look', {form: true}, 'prime lazy sections');
+  const r = await tool('act', {steps: [{do: 'type', text: 'Headline', value: 'Alias'}, {do: 'key', key: 'Tab'}, {do: 'key', value: 'Escape'}]}, 'aliases');
+  assert.ok(!r.isError, r.text);
+  assert.match(r.text, /✓ 1\. filled textbox "Headline"/);
+  assert.match(r.text, /✓ 2\. pressed Tab/);
+  assert.match(r.text, /✓ 3\. pressed Escape/);
 });
 
 await check('hidden tab: Sidekick shows it before reading and says so', async () => {

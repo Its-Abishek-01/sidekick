@@ -183,7 +183,10 @@ with sections, values, errors [done]; (c) `set` step: fill many fields by label 
 time, date pickers) returning saved values and validation errors [done; real Meta
 calendar popups not handled, only typed dates]; (d) learned
 locators per site + playbooks with optional / ask-first items [done]; (e) accept
-`do:"key"`, Brave disconnect on `ask_user` (keepalive). Test target: ad-set
+`do:"key"` [done], Brave disconnect on `ask_user` [not reproduced; made resilient:
+the question survives a reconnect. If it still happens in the user's Brave, ask
+for the extension's service worker console (brave://extensions > Inspect) and
+the bridge log]. Test target: ad-set
 editor (Budget & schedule, Conversion location) and ad editor (Ad creative).
 
 ## Roadmap after that
