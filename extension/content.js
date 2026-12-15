@@ -1557,13 +1557,14 @@
     return {prev};
   }
 
-  async function setFields(fields, hints) {
+  async function setFields(fields, hints, typed) {
     const entries = Array.isArray(fields) ? fields.map(f => [f.label, f.value]) : Object.entries(fields || {});
     if (!entries.length) throw new Error('set needs "fields": {"Label": value, ...}.');
     const results = [];
     const undoSteps = [];
     const learn = [];
     const cache = {items: null, fresh: false};
+    let trusted = null;
     for (const [label, value] of entries) {
       const found = findField(label, hints?.[label], cache);
       if (found.error) {
@@ -1572,6 +1573,33 @@
       }
       const {hit} = found;
       try {
+        // typed: focus and select the field here; the background then types the value
+        // with real keyboard input and presses Tab (for fields that ignore scripted input).
+        let inner = hit.it.el;
+        if (typed && !kindOf(inner) && inner.querySelector) inner = inner.querySelector('input:not([type=hidden]),textarea,[contenteditable]') || inner;
+        if (typed && (inner instanceof HTMLInputElement || inner instanceof HTMLTextAreaElement || inner.isContentEditable) && !['checkbox', 'radio', 'file'].includes(inner.type)) {
+          const nm = hit.it.name || nameOf(inner, kindOf(inner) || hit.kind);
+          if (isSensitive(inner, nm)) throw Object.assign(new Error('sensitive field: leave it for the user (ask_user)'), {sensitive: true});
+          if (inner.disabled || inner.readOnly) throw new Error(`${describe(inner)} is ${inner.disabled ? 'disabled' : 'read-only'}.`);
+          const prev = prevOf(inner);
+          if (!inViewport(inner)) inner.scrollIntoView({block: 'center', behavior: 'instant'});
+          highlight(inner);
+          inner.focus({preventScroll: true});
+          try {
+            inner.select();
+          } catch {
+            const r = document.createRange();
+            r.selectNodeContents(inner);
+            getSelection().removeAllRanges();
+            getSelection().addRange(r);
+          }
+          const text = String(value ?? '');
+          trusted = [text ? {type: 'insertText', text} : {type: 'key', key: 'Delete'}, {type: 'key', key: 'Tab'}];
+          const ref = refOf(inner);
+          results.push({label, ok: true, ref, kind: hit.kind, typed: true, ...(hit.s < 100 ? {healed: true, used: hit.it.name || nameOf(hit.it.el, hit.kind)} : {})});
+          if (prev !== undefined && String(prev) !== text) undoSteps.push({do: 'fill', ref, value: prev});
+          break;
+        }
         const {prev} = await setOne(hit, value);
         const ref = refOf(hit.it.el);
         const used = hit.it.name || nameOf(hit.it.el, hit.kind);
@@ -1583,7 +1611,7 @@
         results.push({label, ok: false, sensitive: Boolean(e.sensitive), err: String(e.message || e)});
       }
     }
-    return {results, undoSteps, learn};
+    return {results, undoSteps, learn, trusted};
   }
 
   // Saved value + error of a field after the page has reacted.
@@ -1907,7 +1935,7 @@
             return {ok: true, msg: await fill(e, s.value), ref: refOf(e), prev};
           }
           case 'set': {
-            const {results, undoSteps, learn} = await setFields(s.fields, s.hints);
+            const {results, undoSteps, learn, trusted} = await setFields(s.fields, s.hints, s.typed);
             const bad = results.filter(r => !r.ok && !r.sensitive);
             return {
               ok: bad.length === 0,
@@ -1916,6 +1944,7 @@
               set: results,
               undoSteps,
               learnFields: learn,
+              ...(trusted ? {trusted} : {}),
             };
           }
           case 'check':

@@ -377,3 +377,12 @@ unusual custom widgets, iframes).
   is virtualised, so sections draw only after a Review -> Edit toggle and a later
   `look`/`find` sweep scrolls and undoes it (visibilityState was fine); Review
   defaults "Edit" link did nothing even with trusted click.
+- **2026-12-15 (29)** - Typed `set` (v0.1.23), for fields that read back right but are
+  not saved because the page ignores scripted input (Meta's budget amount). Step
+  option `typed:["Daily budget"]` (or `trusted:true` for every text field): the page
+  script focuses and selects the field, the background types the value with real
+  keystrokes through the debugger, then Tab; other fields in the same step still go
+  in one batch, order kept, read-back and errors as usual. Aliases rename `typed`
+  labels too. Fixture field "Bid cap" accepts only real keystrokes; test added; 44/44.
+  Token figures from the trail (tool output only, estimate): first Meta run 82,956
+  tokens / 136 calls / 45 screenshots; rerun 41,998 / 126 calls / 2 screenshots.

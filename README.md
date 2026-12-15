@@ -136,6 +136,14 @@ the browser's "debugging this browser" bar may flash; asking for only the
   sleeping extension worker), the question is kept for 45 s and the answer is
   delivered when the browser reconnects.
 
+## Typing with real keystrokes
+
+Some fields read back correctly but are not saved, because the page ignores scripted
+input (Meta's budget amount is one). Add `typed:["Daily budget"]` to the `set` step, or
+`trusted:true` for every text field: Sidekick focuses and selects the field, types the
+value with real keyboard input through the debugger, then presses Tab. A debugging bar
+shows while it types. Other fields of the same step are still set in one batch.
+
 ## Remembered dropdown options
 
 Options of dropdowns are saved per page in the same `locators/<host>.json` file:

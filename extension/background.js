@@ -1459,6 +1459,7 @@ async function runStep(tab, s) {
     }
     default: {
       const {frameId, ref} = parseRef(s.ref);
+      if (s.do === 'set' && s.fields && !Array.isArray(s.fields) && (s.trusted || s.typed?.length) && frameId === 0) return trustedSet(tab, s);
       const r = await callFrame(tab.id, frameId, 'step', [{...s, ref}], (s.timeout ?? 15_000) + 2000);
       if (!r) return {ok: false, msg: 'No response from the page.'};
       if (r.ok && r.trusted) {
@@ -1469,6 +1470,46 @@ async function runStep(tab, s) {
       return r;
     }
   }
+}
+
+// set with typed fields: ordinary fields go in one batch, each typed field is
+// focused and selected by the page script, then typed with real keystrokes + Tab.
+async function trustedSet(tab, s) {
+  const typedSet = new Set((s.typed || []).map(x => String(x).toLowerCase()));
+  const isTyped = label => s.trusted === true || typedSet.has(String(label).toLowerCase());
+  const out = {ok: true, sensitive: false, set: [], undoSteps: [], learnFields: []};
+  let anyBad = false;
+  let anySensitive = false;
+  const run = async (fields, typed) => {
+    const r = await callFrame(tab.id, 0, 'step', [{...s, fields, trusted: undefined, typed: typed ? true : undefined}], (s.timeout ?? 15_000) + 2000);
+    if (!r) return void (anyBad = true);
+    for (const f of r.set || []) if (!f.ok && !f.sensitive) anyBad = true;
+    if (r.set?.some(f => f.sensitive)) anySensitive = true;
+    out.set.push(...(r.set || []));
+    out.undoSteps.push(...(r.undoSteps || []));
+    out.learnFields.push(...(r.learnFields || []));
+    if (r.mut != null) out.mut = r.mut;
+    if (r.optionsSeen) out.optionsSeen = [...(out.optionsSeen || []), ...r.optionsSeen];
+    if (r.ok && r.trusted) {
+      for (const t of [].concat(r.trusted)) await trustedInput(tab.id, t);
+      await sleep(60);
+    }
+  };
+  let chunk = {};
+  for (const [label, value] of Object.entries(s.fields)) {
+    if (!isTyped(label)) {
+      chunk[label] = value;
+      continue;
+    }
+    if (Object.keys(chunk).length) await run(chunk, false);
+    chunk = {};
+    await run({[label]: value}, true);
+  }
+  if (Object.keys(chunk).length) await run(chunk, false);
+  out.ok = !anyBad;
+  out.sensitive = !anyBad && anySensitive;
+  out.msg = `set ${out.set.filter(f => f.ok).length} of ${out.set.length} fields`;
+  return out;
 }
 
 // ------------------------------------------------------------- side panel --

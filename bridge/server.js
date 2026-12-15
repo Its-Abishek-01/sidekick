@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.22';
+const VERSION = '0.1.23';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -726,7 +726,8 @@ const StepShape = z.object({
   download: z.boolean().optional().describe('wait: wait until a download started during this act finishes; reports its file path.'),
   amount: z.number().optional().describe('scroll: pixels (negative = up). Without ref/amount scrolls one screen down.'),
   timeout: z.number().optional().describe('Max ms for this step (wait default 10000).'),
-  trusted: z.boolean().optional().describe('Use real OS-level input via the Chrome debugger (shows a debugging bar). Only for sites that ignore normal clicks/keys.'),
+  trusted: z.boolean().optional().describe('Use real OS-level input via the Chrome debugger (shows a debugging bar). Only for sites that ignore normal clicks/keys. On a set step: type every text field with real keystrokes (select all, type, Tab).'),
+  typed: z.array(z.string()).optional().describe('set: labels of the fields to type with real keystrokes (select all, type, Tab) because the page ignores a plain fill, e.g. a budget amount that reads back right but is not saved.'),
   optional: z.boolean().optional().describe('Continue the batch even if this step fails.'),
   ask: z.string().optional().describe('Saved routines only: this step needs the user\'s OK first (say why, e.g. "Tracking section: pixel and events"). It is skipped on run unless included.'),
   section: z.string().optional().describe('Saved routines only: group name; each group runs as its own act, and groups can be run on their own.'),
@@ -1282,7 +1283,11 @@ function writePlaybook(w, change) {
 
 function applyAliases(steps, aliases = {}) {
   if (!Object.keys(aliases).length) return steps;
-  return steps.map(st => (st.do === 'set' && st.fields ? {...st, fields: Object.fromEntries(Object.entries(st.fields).map(([k, v]) => [aliases[k] || k, v]))} : st));
+  return steps.map(st =>
+    st.do === 'set' && st.fields
+      ? {...st, fields: Object.fromEntries(Object.entries(st.fields).map(([k, v]) => [aliases[k] || k, v])), ...(st.typed ? {typed: st.typed.map(k => aliases[k] || k)} : {})}
+      : st,
+  );
 }
 
 // A small, reviewable edit of one step. Never changes ask-first items or adds a

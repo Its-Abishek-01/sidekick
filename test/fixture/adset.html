@@ -32,6 +32,7 @@ const TEMPLATES = {
     <label for="headline">Headline</label> <input id="headline" type="text"><br>
     <label for="desc">Description</label> <input id="desc" type="text"><br>
     <button id="saveDraft" type="button">Save draft</button><br>
+    <label for="bid">Bid cap</label> <input id="bid" type="text"><br>
     <label id="ctaLabel">Call to action</label> <button id="cta" role="combobox" aria-labelledby="ctaLabel" aria-haspopup="listbox" aria-expanded="false" aria-controls="ctaList" type="button">Learn more</button>
     <ul role="listbox" id="ctaList" hidden style="margin:0;padding:0;list-style:none;border:1px solid #ccc;width:160px"><li role="option">Learn more</li><li role="option">Sign up</li><li role="option">Send message</li></ul><br>
     <div class="adrow"><span>Diwali Plots - Trichy</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>
@@ -59,6 +60,15 @@ function render(sec) {
   done.add(name);
   sec.querySelector('.skeleton')?.remove();
   sec.insertAdjacentHTML('beforeend', TEMPLATES[name]);
+  // A field that only accepts real keystrokes: scripted input is ignored.
+  const bid = document.getElementById('bid');
+  if (bid && !bid.dataset.wired) {
+    bid.dataset.wired = '1';
+    let typedOnly = '';
+    bid.addEventListener('beforeinput', e => { if (!e.isTrusted) e.preventDefault(); });
+    bid.addEventListener('input', e => { if (e.isTrusted) typedOnly = bid.value; });
+    bid.addEventListener('blur', () => { window.__bidSaved = typedOnly; });
+  }
   const cta = document.getElementById('cta');
   if (cta && !cta.dataset.wired) {
     cta.dataset.wired = '1';

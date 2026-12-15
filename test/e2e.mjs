@@ -616,6 +616,19 @@ await check('dropdown options are remembered and shown next to the dropdown', as
   assert.match(again.text, /combobox "Call to action".*\[known options: Learn more \| Sign up \| Send message\]/);
 });
 
+await check('set typed: a field that ignores scripted input is typed with real keystrokes', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open for typed set');
+  await tool('look', {form: true}, 'prime typed');
+  const r = await tool('act', {steps: [{do: 'set', fields: {Headline: 'Typed test', 'Bid cap': '55'}, typed: ['Bid cap']}]}, 'set with typed');
+  assert.ok(!r.isError, r.text);
+  assert.match(r.text, /✓ Bid cap = "55"/);
+  // Old tabs of the same page may still be open: find the one Claude just used.
+  let page;
+  for (const pg of await browser.pages()) if (pg.url().includes('adset.html') && (await pg.evaluate(() => document.getElementById('headline')?.value).catch(() => '')) === 'Typed test') page = pg;
+  assert.ok(page, 'the page that was filled');
+  assert.equal(await page.evaluate(() => window.__bidSaved), '55', 'real keystrokes reached the page');
+});
+
 await check('steps: "key" works as "press", "type" as "fill"', async () => {
   await tool('open', {url: `${BASE}/adset.html`}, 'open for aliases');
   await tool('look', {form: true}, 'prime lazy sections');
