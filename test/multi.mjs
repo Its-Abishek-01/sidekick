@@ -61,7 +61,7 @@ for (const [name, paths] of Object.entries(CANDIDATES)) {
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/panel.html`);
   await panel.type('#code', CODE);
   await panel.click('#pairForm button');
-  await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('connected to'), {timeout: 10000});
+  await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('onnected to'), {timeout: 10000});
   browsers[name] = {browser, panel};
 }
 const names = Object.keys(browsers);

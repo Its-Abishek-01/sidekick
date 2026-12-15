@@ -70,7 +70,7 @@ await panel.click('#portsForm button[type="submit"]');
 await panel.waitForSelector('#code', {visible: true});
 await panel.type('#code', CODE);
 await panel.click('#pairForm button');
-await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('connected to 2 agents'), {timeout: 10000});
+await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('onnected to 2 agents'), {timeout: 10000});
 
 const callTool = async (client, name, args = {}) => {
   const r = await client.callTool({name, arguments: args}, undefined, {timeout: 60000});

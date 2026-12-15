@@ -67,7 +67,7 @@ await panel.goto(`chrome-extension://${extId}/panel.html`);
 await panel.waitForSelector('#code', {visible: true});
 await panel.type('#code', CODE);
 await panel.click('#pairForm button');
-await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('connected to'), {timeout: 10000});
+await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('onnected to'), {timeout: 10000});
 
 // --------------------------------------------------------------- helpers --
 const timings = [];
@@ -278,7 +278,7 @@ await check('ask_user survives a dropped connection: the question stays and the 
   await panel.waitForSelector('#ask:not([hidden])');
   await sw.evaluate(() => [...sessions.values()].forEach(s => s.ws?.close())); // like a sleeping worker / Brave
   await new Promise(r => setTimeout(r, 300));
-  await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('connected to'), {timeout: 15000});
+  await panel.waitForFunction(() => document.getElementById('conn').textContent.includes('onnected to'), {timeout: 15000});
   await panel.waitForSelector('#ask:not([hidden])');
   await panel.type('#askReply', 'back again');
   await panel.click('#askForm button');

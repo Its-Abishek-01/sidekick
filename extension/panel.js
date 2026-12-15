@@ -34,49 +34,60 @@ const CONN_TEXT = {
   badcode: 'pairing code rejected',
 };
 
+let showAll = false;
+const RECENT = 6;
+const fmtMs = ms => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+
 function render(s) {
   currentState = s;
   const sessions = s.sessions || [];
-  let active = sessions.find(x => x.port === s.selectedPort) || sessions[0];
-  if (active && !active.ask) {
-    const needing = sessions.find(x => x.ask);
-    if (needing) active = needing;
-  }
+  const live = sessions.filter(x => x.conn === 'connected');
+  const pool = live.length ? live : sessions;
+  let active = pool.find(x => x.port === s.selectedPort) || pool[0];
+  const needing = live.find(x => x.ask);
+  if (active && !active.ask && needing) active = needing;
   activeSession = active;
 
   const conn = active?.conn || 'disconnected';
-  const connectedCount = sessions.filter(x => x.conn === 'connected').length;
-  $('conn').textContent =
-    conn === 'connected'
-      ? connectedCount > 1
-        ? `connected to ${connectedCount} agents`
-        : `connected to ${active.agent} :${active.port}`
-      : CONN_TEXT[conn] || conn;
-  $('dot').className = 'dot ' + (conn === 'connected' ? 'connected' : conn === 'connecting' ? 'connecting' : conn === 'badcode' ? 'bad' : '');
-  $('pairing').hidden = !(conn === 'unpaired' || conn === 'badcode');
+  const unpaired = conn === 'unpaired' || conn === 'badcode';
+  document.body.classList.toggle('unpaired', unpaired);
+  $('pairing').hidden = !unpaired;
   $('pairError').hidden = conn !== 'badcode';
 
-  $('agents').hidden = sessions.length <= 1;
-  if (sessions.length > 1) {
+  const agent = active?.agent || 'Claude';
+  const me = active?.self || s.label || s.browserName;
+  $('name').textContent = me ? `Sidekick · ${me}` : 'Sidekick';
+  $('ver').textContent = `v${chrome.runtime.getManifest().version}`;
+  $('conn').textContent =
+    conn === 'connected'
+      ? live.length > 1
+        ? `Connected to ${live.length} agents`
+        : `Connected to ${agent}`
+      : CONN_TEXT[conn] || conn;
+  $('dot').className = 'dot ' + (conn === 'connected' ? 'connected' : conn === 'connecting' ? 'connecting' : conn === 'badcode' ? 'bad' : '');
+  if (document.activeElement !== $('label')) $('label').value = s.label || '';
+  if (document.activeElement !== $('ports')) $('ports').value = (s.configuredPorts || []).join(', ');
+
+  recState = s.rec || recState;
+  $('recBadge').hidden = !recState.on;
+  if (unpaired) return;
+
+  $('noagent').hidden = live.length > 0 || conn === 'connecting';
+  $('agents').hidden = live.length <= 1;
+  if (live.length > 1) {
     $('agents').replaceChildren(
-      ...sessions.map(x => {
+      ...live.map(x => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'agent-pill' + (x.port === active.port ? ' active' : '');
         const sw = document.createElement('span');
         sw.className = 'agent-swatch';
         sw.style.background = GROUP_HEX[x.groupColor] || '#f97316';
-        const body = document.createElement('span');
-        body.className = 'agent-body';
-        const nm = document.createElement('div');
+        const nm = document.createElement('span');
         nm.className = 'agent-name';
         nm.textContent = `${x.agent} :${x.port}`;
-        const sub = document.createElement('div');
-        sub.className = 'agent-sub';
-        sub.textContent = x.conn !== 'connected' ? CONN_TEXT[x.conn] || x.conn : x.activity || 'Idle';
-        body.append(nm, sub);
-        btn.append(sw, body);
-        const state = x.ask ? ['needs you', 'ask'] : x.paused ? ['paused', 'paused'] : x.conn !== 'connected' ? ['off', ''] : x.claudeHere ? ['working here', 'ok'] : null;
+        btn.append(sw, nm);
+        const state = x.ask ? ['needs you', 'ask'] : x.paused ? ['paused', 'paused'] : null;
         if (state) {
           const badge = document.createElement('span');
           badge.className = 'badge ' + state[1];
@@ -89,28 +100,13 @@ function render(s) {
     );
   }
 
-  const me = active?.self || s.label || s.browserName;
-  const agent = active?.agent || 'Claude';
-  $('name').textContent = me ? `Sidekick · ${me}` : 'Sidekick';
-  $('ver').textContent = `v${chrome.runtime.getManifest().version}`;
-  if (document.activeElement !== $('label')) $('label').value = s.label || '';
-  if (document.activeElement !== $('ports')) $('ports').value = (s.configuredPorts || []).join(', ');
-
-  const many = conn === 'connected' && (active.browsers?.length || 0) > 1;
+  const many = conn === 'connected' && (active.browsers?.length || 0) > 1 && !active.claudeHere;
   $('where').hidden = !many;
   if (many) {
-    const others = active.browsers.filter(b => b !== me);
-    $('where').className = 'where ' + (active.claudeHere ? 'here' : 'elsewhere');
-    $('whereText').textContent = active.claudeHere
-      ? `${agent} is working in this browser. Also connected: ${others.join(', ')}`
-      : active.current
-        ? `${agent} is working in ${active.current}, not here.`
-        : `${agent} hasn't picked a browser yet (${active.browsers.join(', ')}).`;
-    $('use').hidden = Boolean(active.claudeHere);
+    $('whereText').textContent = active.current ? `${agent} is working in ${active.current}, not here.` : `${agent} hasn't picked a browser yet.`;
+    $('use').hidden = false;
   }
 
-  recState = s.rec || recState;
-  $('recBadge').hidden = !recState.on;
   $('rec').classList.toggle('on', recState.on);
   $('recText').textContent = recState.on
     ? `Recording: ${recState.count} step${recState.count === 1 ? '' : 's'} on ${recState.sites.join(', ')}`
@@ -124,10 +120,12 @@ function render(s) {
   const paused = Boolean(active?.paused);
   $('pause').textContent = paused ? 'Resume' : 'Pause';
   $('pause').classList.toggle('on', paused);
+  $('pause').hidden = conn !== 'connected';
 
   const activity = active?.activity || 'Idle';
-  $('activity').textContent = paused ? `Paused - ${agent} will wait until you resume` : activity;
+  $('activity').textContent = paused ? `Paused. ${agent} will wait until you resume.` : /^Idle/.test(activity) ? `Idle. Waiting for ${agent}.` : activity;
   $('activity').classList.toggle('busy', !paused && !/^Idle/.test(activity));
+  $('activity').classList.toggle('paused', paused);
 
   $('ask').hidden = !active?.ask;
   $('askTitle').textContent = `${agent} needs you`;
@@ -139,37 +137,38 @@ function render(s) {
   }
 
   $('share').textContent = `Let ${agent} use this tab`;
-  $('note').placeholder = `Tell ${agent} something… (Enter to send)`;
+  $('note').placeholder = `Tell ${agent} something…`;
   const nNotes = active?.notes || 0;
-  $('pending').textContent = nNotes ? `${nNotes} note${nNotes > 1 ? 's' : ''} waiting - ${agent} sees ${nNotes > 1 ? 'them' : 'it'} at its next step` : '';
+  $('pending').textContent = nNotes ? `${nNotes} note${nNotes > 1 ? 's' : ''} waiting. ${agent} sees ${nNotes > 1 ? 'them' : 'it'} at its next step.` : '';
 
   const st = active?.stats;
   const statsEl = $('stats');
   statsEl.hidden = !st?.calls;
-  if (st?.calls) {
-    const fmt = ms => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
-    statsEl.textContent = `${st.calls} step${st.calls > 1 ? 's' : ''} · ${fmt(st.ms)} total · avg ${fmt(Math.round(st.ms / st.calls))}${st.err ? ` · ${st.err} failed` : ''}`;
-  }
+  if (st?.calls) statsEl.textContent = `${st.calls} step${st.calls > 1 ? 's' : ''} · ${fmtMs(st.ms)} total${st.err ? ` · ${st.err} failed` : ''}`;
 
-  const showTags = sessions.length > 1;
-  const logKey = `${showTags}:${s.log.length}:${s.log[s.log.length - 1]?.t || 0}:${s.log.reduce((n, e) => n + (e.ms != null ? 1 : 0), 0)}`;
+  const showTags = live.length > 1;
+  const entries = s.log.filter(e => e.kind !== 'sys' || showAll);
+  const shown = showAll ? entries : entries.slice(-RECENT);
+  $('logMore').hidden = entries.length <= RECENT;
+  $('logMore').textContent = showAll ? 'Show fewer' : `Show earlier steps (${entries.length - RECENT})`;
+  const logKey = `${showTags}:${showAll}:${s.log.length}:${s.log[s.log.length - 1]?.t || 0}:${s.log.reduce((n, e) => n + (e.ms != null ? 1 : 0), 0)}`;
   if (logKey !== lastLogKey) {
     lastLogKey = logKey;
     const log = $('log');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     log.replaceChildren(
-      ...s.log.map(e => {
+      ...shown.map(e => {
         const div = document.createElement('div');
         div.className = 'entry ' + e.kind;
         div.dataset.t = String(e.t);
         const time = document.createElement('time');
-        time.textContent = new Date(e.t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+        time.textContent = new Date(e.t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
         const text = document.createElement('span');
         text.className = 'text';
         if (showTags && e.agent) {
           const tag = document.createElement('span');
           tag.className = 'tag';
-          tag.textContent = `[${e.agent}:${e.port}]`;
+          tag.textContent = `${e.agent}:`;
           text.append(tag);
         }
         text.append(document.createTextNode((e.kind === 'you' ? 'You: ' : e.kind === 'ask' ? 'Needs you: ' : '') + e.text));
@@ -177,7 +176,7 @@ function render(s) {
         if (e.ms != null) {
           const ms = document.createElement('span');
           ms.className = 'ms ' + (e.ok ? 'ok' : 'bad') + (e.ms > 6000 ? ' slow' : '');
-          ms.textContent = e.ms >= 1000 ? `${(e.ms / 1000).toFixed(1)}s` : `${e.ms}ms`;
+          ms.textContent = fmtMs(e.ms);
           div.append(ms);
         }
         return div;
@@ -186,6 +185,11 @@ function render(s) {
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
 }
+$('logMore').addEventListener('click', () => {
+  showAll = !showAll;
+  lastLogKey = '';
+  if (currentState) render(currentState);
+});
 
 $('pause').addEventListener('click', () => port.postMessage({type: 'pause', port: activeSession?.port, paused: !activeSession?.paused}));
 

@@ -8,20 +8,20 @@
 </head>
 <body>
   <header>
-    <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
-    </div>
+    <svg class="logo" viewBox="0 0 64 64" width="30" height="30" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1c1c24"/><path d="M14 10L14 48L24 39L31 54L39 51L32 37L46 37Z" fill="#f4f4f5"/><rect x="42" y="42" width="14" height="14" rx="3" fill="#f59e0b"/></svg>
     <div class="title">
-      <div class="titleRow"><strong id="name">Sidekick</strong><span id="ver" class="pill"></span><span id="recBadge" class="recBadge" hidden>Recording</span></div>
+      <div class="titleRow"><strong id="name">Sidekick</strong><span id="recBadge" class="recBadge" hidden>Recording</span></div>
       <div class="connRow"><span id="dot" class="dot"></span><span id="conn" class="muted">…</span></div>
     </div>
     <button id="pause" class="btn" title="Pause or resume this agent">Pause</button>
   </header>
 
-  <section id="agents" class="agents" hidden></section>
-
-  <section id="pairing" hidden>
-    <p>Pair with Sidekick. Ask your AI agent for the pairing code (or run <code>npm run pair</code> in the Sidekick project folder).</p>
+  <section id="pairing" class="pairing" hidden>
+    <h2>Connect this browser</h2>
+    <ol>
+      <li>Ask your AI agent for the Sidekick pairing code, or run <code>npm run pair</code> in the Sidekick folder.</li>
+      <li>Paste it here. You only do this once per browser.</li>
+    </ol>
     <form id="pairForm">
       <input id="code" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false" maxlength="12">
       <button class="btn primary" type="submit">Pair</button>
@@ -29,75 +29,87 @@
     <p id="pairError" class="error" hidden>That code was rejected. Check it and try again.</p>
   </section>
 
-  <section id="where" class="where" hidden>
-    <span id="whereText"></span>
-    <button id="use" class="btn small" hidden>Use this browser</button>
-  </section>
+  <div id="mainView" class="mainView">
+    <section id="noagent" class="notice" hidden>No agent is running. Start Claude Code and it connects by itself.</section>
 
-  <section id="ask" class="ask" hidden>
-    <div id="askTitle" class="askTitle">Claude needs you</div>
-    <div id="askMsg" class="askMsg"></div>
-    <form id="askForm">
-      <textarea id="askReply" rows="2" placeholder="Reply (optional), then Done"></textarea>
-      <button class="btn primary" type="submit">Done</button>
-    </form>
-  </section>
+    <section id="agents" class="agents" hidden></section>
 
-  <section id="rec" class="rec">
-    <div class="recRow">
-      <span id="recText" class="small muted">Record my work: off</span>
-      <button id="recToggle" class="btn small">Record my work</button>
-    </div>
-    <div id="recConfirm" class="recConfirm" hidden>
-      <div id="recConfirmText" class="small"></div>
-      <div class="recBtns"><button id="recStart" class="btn small primary" type="button">Start recording</button><button id="recCancel" class="btn small ghost" type="button">Cancel</button></div>
-    </div>
-    <div id="recTools" class="recBtns" hidden>
-      <button id="recSummary" class="btn small" type="button">Meta Ads summary</button>
-      <button id="recSave" class="btn small" type="button">Save log</button>
-      <button id="recClear" class="btn small ghost" type="button">Clear recording</button>
-    </div>
-    <pre id="recSummaryText" class="small recSummary" hidden></pre>
-  </section>
+    <section id="where" class="where" hidden>
+      <span id="whereText"></span>
+      <button id="use" class="btn small" hidden>Use this browser</button>
+    </section>
 
-  <div class="logHead">
-    <span class="muted label">Activity</span>
-    <button id="clear" class="btn small ghost">Clear</button>
+    <section id="ask" class="ask" hidden>
+      <div id="askTitle" class="askTitle">Claude needs you</div>
+      <div id="askMsg" class="askMsg"></div>
+      <form id="askForm">
+        <textarea id="askReply" rows="2" placeholder="Reply (optional), then Done"></textarea>
+        <button class="btn primary" type="submit">Done</button>
+      </form>
+    </section>
+
+    <section class="now">
+      <div id="activity" class="activity">Idle</div>
+      <div id="stats" class="stats" hidden></div>
+    </section>
+
+    <main id="log" class="log" aria-live="polite"></main>
+    <button id="logMore" class="linkBtn" type="button" hidden>Show earlier steps</button>
+
+    <footer>
+      <form id="noteForm">
+        <textarea id="note" rows="1" placeholder="Tell Claude something…"></textarea>
+        <button class="btn primary" type="submit">Send</button>
+      </form>
+      <div id="pending" class="muted small"></div>
+
+      <details id="settings" class="more">
+        <summary>More</summary>
+        <div class="moreBody">
+          <div class="group">
+            <button id="share" class="btn small" title="Add this tab to the Claude tab group so Claude can work in it">Let Claude use this tab</button>
+            <button id="clear" class="btn small ghost">Clear activity</button>
+          </div>
+
+          <div id="rec" class="group rec">
+            <div class="recRow">
+              <span id="recText" class="small muted">Record my work: off</span>
+              <button id="recToggle" class="btn small">Record my work</button>
+            </div>
+            <div id="recConfirm" class="recConfirm" hidden>
+              <div id="recConfirmText" class="small"></div>
+              <div class="recBtns"><button id="recStart" class="btn small primary" type="button">Start recording</button><button id="recCancel" class="btn small ghost" type="button">Cancel</button></div>
+            </div>
+            <div id="recTools" class="recBtns" hidden>
+              <button id="recSummary" class="btn small" type="button">Meta Ads summary</button>
+              <button id="recSave" class="btn small" type="button">Save log</button>
+              <button id="recClear" class="btn small ghost" type="button">Clear recording</button>
+            </div>
+            <pre id="recSummaryText" class="small recSummary" hidden></pre>
+          </div>
+
+          <form id="labelForm">
+            <input id="label" placeholder="Name this browser, e.g. Chrome - work" maxlength="40">
+            <button class="btn small" type="submit">Save</button>
+          </form>
+          <form id="repairForm">
+            <input id="recode" placeholder="New pairing code" autocomplete="off" maxlength="12">
+            <button class="btn small" type="submit">Pair</button>
+          </form>
+          <form id="recSitesForm">
+            <input id="recSites" placeholder="Recorder sites, e.g. adsmanager.facebook.com" autocomplete="off" spellcheck="false">
+            <button class="btn small" type="submit">Save</button>
+          </form>
+          <form id="portsForm">
+            <input id="ports" placeholder="Ports (auto 17345-17354), e.g. 17345, 17346" autocomplete="off" spellcheck="false">
+            <button class="btn small" type="submit">Save</button>
+            <button id="scanPorts" class="btn small ghost" type="button" title="Scan for running agents">Scan</button>
+          </form>
+          <div class="small muted">Sidekick <span id="ver"></span></div>
+        </div>
+      </details>
+    </footer>
   </div>
-  <div id="activity" class="activity">Idle</div>
-  <div id="stats" class="stats" hidden></div>
-  <main id="log" class="log" aria-live="polite"></main>
-
-  <footer>
-    <form id="noteForm">
-      <textarea id="note" rows="2" placeholder="Tell Claude something… (Enter to send)"></textarea>
-      <button class="btn primary" type="submit">Send</button>
-    </form>
-    <div id="pending" class="muted small"></div>
-    <div class="row">
-      <button id="share" class="btn small" title="Add this tab to the Claude tab group so Claude can work in it">Let Claude use this tab</button>
-    </div>
-    <details id="settings">
-      <summary class="muted small">Settings</summary>
-      <form id="labelForm">
-        <input id="label" placeholder="Name this browser, e.g. Chrome - work" maxlength="40">
-        <button class="btn small" type="submit">Save</button>
-      </form>
-      <form id="repairForm">
-        <input id="recode" placeholder="New pairing code" autocomplete="off" maxlength="12">
-        <button class="btn small" type="submit">Pair</button>
-      </form>
-      <form id="recSitesForm">
-        <input id="recSites" placeholder="Recorder sites, e.g. adsmanager.facebook.com" autocomplete="off" spellcheck="false">
-        <button class="btn small" type="submit">Save</button>
-      </form>
-      <form id="portsForm">
-        <input id="ports" placeholder="Ports (auto 17345-17354), e.g. 17345, 17346" autocomplete="off" spellcheck="false">
-        <button class="btn small" type="submit">Save</button>
-        <button id="scanPorts" class="btn small ghost" type="button" title="Scan for running agents">Scan</button>
-      </form>
-    </details>
-  </footer>
   <script src="panel.js"></script>
 </body>
 </html>

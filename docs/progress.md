@@ -336,3 +336,12 @@ unusual custom widgets, iframes).
   and from opened custom dropdowns; shown as `[known options: ...]` in the form
   view. Fixture got a custom CTA combobox; tests 43/43. Next: a real run on the
   Meta ad-set editor to see what breaks.
+- **2026-12-15 (24)** - New logo and calmer side panel (v0.1.18). Logo: white
+  pointer with an orange buddy square on a dark tile (`scripts/make-icons.mjs`
+  draws the PNGs; inline SVG in the panel header). Panel: one status line and one
+  Pause/Resume; only connected agents are listed (chips, shown when 2+); idle ports
+  hidden; "No agent is running" hint; unpaired browsers see only a 2-step pairing
+  card (ports stay under More); activity shows the last 6 steps with "Show earlier
+  steps"; the note box is one line; everything else (use this tab, recording,
+  names, pairing, ports, clear) is under More. Orange accent. Tests 43/43 + agents.
+  Next: the pixel bot mascot that speaks in the panel.
