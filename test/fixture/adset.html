@@ -32,6 +32,8 @@ const TEMPLATES = {
     <label for="headline">Headline</label> <input id="headline" type="text"><br>
     <label for="desc">Description</label> <input id="desc" type="text"><br>
     <button id="saveDraft" type="button">Save draft</button><br>
+    <label id="ctaLabel">Call to action</label> <button id="cta" role="combobox" aria-labelledby="ctaLabel" aria-haspopup="listbox" aria-expanded="false" aria-controls="ctaList" type="button">Learn more</button>
+    <ul role="listbox" id="ctaList" hidden style="margin:0;padding:0;list-style:none;border:1px solid #ccc;width:160px"><li role="option">Learn more</li><li role="option">Sign up</li><li role="option">Send message</li></ul><br>
     <div class="adrow"><span>Diwali Plots - Trichy</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>
     <div class="adrow"><span>Summer Villas</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>
     <div class="adrow"><span>Weekend Offer</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>`,
@@ -57,6 +59,13 @@ function render(sec) {
   done.add(name);
   sec.querySelector('.skeleton')?.remove();
   sec.insertAdjacentHTML('beforeend', TEMPLATES[name]);
+  const cta = document.getElementById('cta');
+  if (cta && !cta.dataset.wired) {
+    cta.dataset.wired = '1';
+    const list = document.getElementById('ctaList');
+    cta.onclick = () => { list.hidden = !list.hidden; cta.setAttribute('aria-expanded', String(!list.hidden)); };
+    list.querySelectorAll('[role=option]').forEach(o => (o.onclick = () => { cta.textContent = o.textContent; list.hidden = true; cta.setAttribute('aria-expanded', 'false'); }));
+  }
   const amt = document.getElementById('amount');
   if (amt) amt.addEventListener('change', () => {
     const ok = parseFloat(amt.value) >= 279.66;

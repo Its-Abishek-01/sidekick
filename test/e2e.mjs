@@ -145,6 +145,7 @@ await check('batch: fill name, custom dropdown, radios, email, checkboxes in ONE
   assert.ok(!r1.isError, r1.text);
   assert.match(r1.text, /New:\n.*textbox\(number\) "Price \(USD\)"/s);
   assert.match(r1.text, /Paid apps need a payments profile/);
+  assert.match(r1.text, /\(Sidekick: \d+ steps worked on 127\.0\.0\.1\. If you will repeat this flow, save it: workflow save name:"<name>" fromLast:/, 'save nudge after a long working batch');
   const page = await claudePage('index.html');
   const s = await page.evaluate(() => window.__state);
   assert.equal(s.name, 'Valam Properties');
@@ -159,6 +160,7 @@ let r2;
 await check('fill a field that appeared + click Create (SPA route change)', async () => {
   r2 = await tool('act', {steps: [{do: 'fill', ref: refFor(r1.text, /"Price \(USD\)"/), value: '4.99'}, {do: 'click', text: 'Create app'}]}, 'act: price + create');
   assert.ok(!r2.isError, r2.text);
+  assert.doesNotMatch(r2.text, /If you will repeat this flow/, 'the save nudge comes once per site');
   assert.match(r2.text, /#\/listing/);
   assert.match(r2.text, /"Short description"/);
   const page = await claudePage('index.html');
@@ -554,6 +556,8 @@ await check('self-correcting playbook: label healing, failure report, patch, his
   const r = await tool('workflow', {action: 'run', name: 'e2e-drift'}, 'run on v2');
   assert.ok(r.isError, r.text);
   assert.match(r.text, /FAILED at playbook step 2 \(Budget\)/);
+  const flagged = await tool('workflow', {action: 'list', site: '127.0.0.1'}, 'list shows needs review');
+  assert.match(flagged.text, /e2e-drift.*2 runs.*NEEDS REVIEW: last run failed at step 2/);
   assert.match(r.text, /workflow patch name:"e2e-drift" step:2/);
   assert.match(r.text, /✓ Daily budget \(matched "Daily budget \(INR\)"\)/);
   assert.match(r.text, /Label changes handled automatically.*"Daily budget" -> "Daily budget \(INR\)"/);
@@ -561,6 +565,12 @@ await check('self-correcting playbook: label healing, failure report, patch, his
   const shown = await tool('workflow', {action: 'show', name: 'e2e-drift'}, 'show with alias');
   assert.match(shown.text, /v2/);
   assert.match(shown.text, /aliases.*"Daily budget" -> "Daily budget \(INR\)"/);
+
+  // Fixing it by hand triggers one reminder to record the fix.
+  const byHand = await tool('act', {steps: [{do: 'set', fields: {'Finish date': '2026-12-30'}}]}, 'fix by hand');
+  assert.match(byHand.text, /routine "e2e-drift" failed at step 2 earlier.*workflow patch name:"e2e-drift" step:2/);
+  const byHand2 = await tool('act', {steps: [{do: 'set', fields: {'Finish date': '2026-12-31'}}]}, 'fix by hand again');
+  assert.doesNotMatch(byHand2.text, /failed at step 2 earlier/, 'the reminder comes once');
 
   // Repair once; the next run is clean and exact.
   const patch = await tool('workflow', {action: 'patch', name: 'e2e-drift', step: 2, rename: {'End date': 'Finish date'}}, 'patch');
@@ -570,6 +580,9 @@ await check('self-correcting playbook: label healing, failure report, patch, his
   assert.ok(!again.isError, again.text);
   assert.doesNotMatch(again.text, /matched/, 'aliases make the labels exact');
   assert.match(again.text, /✓ Finish date = "12\/30\/2026"/);
+  const healthy = await tool('workflow', {action: 'list', site: '127.0.0.1'}, 'list after repair');
+  assert.match(healthy.text, /e2e-drift.*3 runs, last ok \d{4}-\d\d-\d\d, 1 label change auto-handled/);
+  assert.doesNotMatch(healthy.text, /NEEDS REVIEW/);
 
   // Guards and history.
   const noAsk = await tool('workflow', {action: 'patch', name: 'e2e-drift', step: 1, change: {ask: 'new gate'}}, 'patch ask without approval');
@@ -585,6 +598,22 @@ await check('self-correcting playbook: label healing, failure report, patch, his
   assert.match(sh2.text, /End date/);
   assert.ok(fs.existsSync(path.join(home, 'memory', 'playbooks', '.history')), 'old versions are kept');
   await tool('workflow', {action: 'delete', name: 'e2e-drift'}, 'delete');
+});
+
+await check('dropdown options are remembered and shown next to the dropdown', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open for options');
+  const first = await tool('look', {form: true, full: true}, 'form view before options are known');
+  assert.match(first.text, /combobox "Call to action"/);
+  assert.doesNotMatch(first.text, /known options/);
+  const set = await tool('act', {steps: [{do: 'set', fields: {'Call to action': 'Sign up'}}]}, 'set the dropdown (learns its options)');
+  assert.match(set.text, /✓ Call to action = "Sign up"/);
+  const file = JSON.parse(fs.readFileSync(path.join(home, 'memory', 'locators', '127.0.0.1.json'), 'utf8'));
+  const entry = Object.entries(file).find(([k]) => k.endsWith('|call to action|~options'));
+  assert.deepEqual(entry?.[1].opts, ['Learn more', 'Sign up', 'Send message']);
+  const select = Object.entries(file).find(([k]) => k.endsWith('|budget type|~options'));
+  assert.deepEqual(select?.[1].opts, ['Daily budget', 'Lifetime budget'], 'native selects are learned from the form view');
+  const again = await tool('look', {form: true, full: true}, 'form view with remembered options');
+  assert.match(again.text, /combobox "Call to action".*\[known options: Learn more \| Sign up \| Send message\]/);
 });
 
 await check('steps: "key" works as "press", "type" as "fill"', async () => {

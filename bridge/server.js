@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.16';
+const VERSION = '0.1.17';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -453,20 +453,26 @@ function readLoc(host) {
 }
 function hintsFor(host, pagePath) {
   const out = {};
-  for (const [k, v] of Object.entries(readLoc(host))) if (k.startsWith(pagePath + '|')) out[k] = v.sel;
+  for (const [k, v] of Object.entries(readLoc(host))) if (v.sel && k.startsWith(pagePath + '|')) out[k] = v.sel;
   return out;
 }
 function saveLearned(list) {
   try {
     const byHost = new Map();
-    for (const e of list) if (e?.host && e.key && e.sel) (byHost.get(e.host) || byHost.set(e.host, []).get(e.host)).push(e);
+    for (const e of list) if (e?.host && e.key && (e.sel || e.opts?.length)) (byHost.get(e.host) || byHost.set(e.host, []).get(e.host)).push(e);
     fs.mkdirSync(LOC_DIR, {recursive: true});
     for (const [host, items] of byHost) {
       const store = readLoc(host);
       let changed = false;
       for (const e of items) {
-        if (store[e.key]?.sel === e.sel) continue;
-        store[e.key] = {sel: e.sel, t: new Date().toISOString().slice(0, 10)};
+        const t = new Date().toISOString().slice(0, 10);
+        if (e.opts) {
+          if (JSON.stringify(store[e.key]?.opts) === JSON.stringify(e.opts)) continue;
+          store[e.key] = {opts: e.opts.slice(0, 40), t};
+        } else {
+          if (store[e.key]?.sel === e.sel) continue;
+          store[e.key] = {sel: e.sel, t};
+        }
         changed = true;
       }
       if (!changed) continue;
@@ -474,6 +480,34 @@ function saveLearned(list) {
       fs.writeFileSync(locFile(host), JSON.stringify(Object.fromEntries(keep.sort((a, b) => a[0].localeCompare(b[0]))), null, 1) + '\n');
     }
   } catch {}
+}
+
+// Dropdown options remembered per page (from fills and from form views), shown
+// next to dropdowns whose options are only visible when they are open.
+const optKey = (pagePath, label) => `${pagePath}|${String(label).toLowerCase().replace(/\s+/g, ' ').trim()}|~options`;
+function learnOptionsFromForm(text) {
+  if (!lastWhere?.host) return;
+  const list = [];
+  for (const line of String(text).split('\n')) {
+    let m = line.match(/^\S+ select "([^"]+)".* options\(\d+\): (.+)$/);
+    if (!m) m = line.match(/^\S+ radio-group "([^"]+)".* options: (.+)$/);
+    if (!m || /\| …$/.test(m[2])) continue;
+    const opts = m[2].split(' | ').map(x => x.trim()).filter(Boolean);
+    if (opts.length > 1) list.push({host: lastWhere.host, key: optKey(lastWhere.path, m[1]), opts});
+  }
+  if (list.length) saveLearned(list);
+}
+function annotateOptions(text) {
+  if (!lastWhere?.host) return text;
+  const store = readLoc(lastWhere.host);
+  return String(text)
+    .split('\n')
+    .map(line => {
+      const m = line.match(/^\S+ combobox "([^"]+)"/);
+      const known = m && store[optKey(lastWhere.path, m[1])]?.opts;
+      return known ? `${line} [known options: ${known.join(' | ')}]` : line;
+    })
+    .join('\n');
 }
 
 // Playbooks used to live in ~/.sidekick/workflows: move them next to the notes.
@@ -541,6 +575,12 @@ async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
     if (lastActs.length > 20) lastActs.shift();
   }
   const host = maskedUrl(method, sendParams, result)?.host;
+  if (method === 'look' && sendParams.form && typeof result.text === 'string' && !result.isError) {
+    learnOptionsFromForm(result.text);
+    result.text = annotateOptions(result.text);
+  }
+  const nudge = method === 'act' && typeof result.text === 'string' && !result.isError ? nudgeAfterAct(host, sendParams, result) : '';
+  if (nudge) result.text += nudge;
   const hint = host ? memoryHint(host) : '';
   if (hint && typeof result.text === 'string') result.text += hint;
   if (ms > SLOW_MS && !NO_SLOW_NOTE.has(method) && typeof result.text === 'string') result.text += `\n(took ${(ms / 1000).toFixed(1)}s)`;
@@ -1292,6 +1332,64 @@ function patchPlaybook(w, {step, change, rename, dropFields, remove, add}, appro
   return `step ${step}: ${stepText(old)}  ->  ${stepText(next)}`;
 }
 
+// ---- run statistics (local, not in the memory repo) and one-line nudges ------
+const STATS_FILE = path.join(HOME, 'playbook-stats.json');
+function readStats() {
+  try {
+    return JSON.parse(fs.readFileSync(STATS_FILE, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+function recordRun(name, {ok, failStep = 0, healed = 0}) {
+  try {
+    const all = readStats();
+    const e = all[name] || {runs: 0, recent: []};
+    e.runs++;
+    e.recent = [...e.recent, {t: new Date().toISOString(), ok, step: failStep, healed}].slice(-8);
+    all[name] = e;
+    fs.mkdirSync(HOME, {recursive: true});
+    fs.writeFileSync(STATS_FILE, JSON.stringify(all, null, 1));
+  } catch {}
+}
+// Short status for list/show: how often it ran, and whether it needs attention.
+function runStatus(name) {
+  const e = readStats()[name];
+  if (!e?.recent?.length) return '';
+  const last = e.recent[e.recent.length - 1];
+  const lastOk = [...e.recent].reverse().find(r => r.ok);
+  const fails = e.recent.slice(-5).filter(r => !r.ok);
+  let flag = '';
+  if (!last.ok) flag = `NEEDS REVIEW: last run failed at step ${last.step || '?'}`;
+  else if (fails.length >= 2) flag = `unstable: ${fails.length} of the last ${Math.min(5, e.recent.length)} runs failed (step ${fails[fails.length - 1].step || '?'})`;
+  const healed = e.recent.reduce((n, r) => n + (r.healed || 0), 0);
+  return `${e.runs} run${e.runs > 1 ? 's' : ''}${lastOk ? `, last ok ${lastOk.t.slice(0, 10)}` : ', never ok'}${healed ? `, ${healed} label change${healed > 1 ? 's' : ''} auto-handled` : ''}${flag ? `; ${flag}` : ''}`;
+}
+
+let inRoutine = false;
+const flowState = new Map(); // host -> {steps, acts, nudged}
+const routineHosts = new Set(); // hosts where a routine was saved or run this session
+let pendingRepair = null; // {name, step, host}
+function nudgeAfterAct(host, params) {
+  if (!host || suppressActLog || inRoutine) return '';
+  let out = '';
+  const sameHost = (a, b) => a && b && (a === b || a.endsWith('.' + b) || b.endsWith('.' + a));
+  if (pendingRepair && sameHost(pendingRepair.host, host)) {
+    const {name: rn, step: rs} = pendingRepair;
+    pendingRepair = null;
+    out += `\n(Sidekick: routine "${rn}" failed at step ${rs} earlier. If this act fixed it, record the fix so it stays fixed: workflow patch name:"${rn}" step:${rs} rename:{...} or change:{...}.)`;
+  }
+  const f = flowState.get(host) || {steps: 0, acts: 0, nudged: false};
+  flowState.set(host, f);
+  f.steps += Array.isArray(params.steps) ? params.steps.filter(x => !['wait', 'back', 'reload', 'scroll'].includes(x.do)).length : 0;
+  f.acts++;
+  if (!f.nudged && f.steps >= 6 && !routineHosts.has(host)) {
+    f.nudged = true;
+    out += `\n(Sidekick: ${f.steps} steps worked on ${host}. If you will repeat this flow, save it: workflow save name:"<name>" fromLast:${Math.min(f.acts, 5)}.)`;
+  }
+  return out;
+}
+
 async function runUndo() {
   const idx = [...lastActs.keys()].reverse().find(i => lastActs[i].undo.length || lastActs[i].irreversible.length);
   if (idx === undefined) return {text: 'Nothing to undo: no recent act step can be reversed.'};
@@ -1355,7 +1453,8 @@ server.registerTool(
             .map(w => {
               const ph = placeholders(w.steps);
               const asks = w.steps.filter(x => x.ask).length;
-              return `${w.name}${w.site ? ` [${w.site}]` : ''} v${w.version || 1} - ${w.description || ''} (${w.steps.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}${asks ? `; ${asks} ask-first` : ''})`;
+              const st = runStatus(w.name);
+              return `${w.name}${w.site ? ` [${w.site}]` : ''} v${w.version || 1} - ${w.description || ''} (${w.steps.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}${asks ? `; ${asks} ask-first` : ''})${st ? ` - ${st}` : ''}`;
             })
             .join('\n'),
         });
@@ -1366,7 +1465,7 @@ server.registerTool(
         const w = readPlaybook(n);
         const ph = placeholders(w.steps);
         const al = Object.entries(w.aliases || {});
-        const out = [`${w.name}${w.site ? ` [${w.site}]` : ''} v${w.version || 1}: ${w.description || ''}${ph.length ? `\nargs: ${ph.join(', ')}` : ''}${al.length ? `\naliases (auto-learned label changes): ${al.map(([a, b]) => `"${a}" -> "${b}"`).join('; ')}` : ''}`];
+        const out = [`${w.name}${w.site ? ` [${w.site}]` : ''} v${w.version || 1}${runStatus(w.name) ? ` (${runStatus(w.name)})` : ''}: ${w.description || ''}${ph.length ? `\nargs: ${ph.join(', ')}` : ''}${al.length ? `\naliases (auto-learned label changes): ${al.map(([a, b]) => `"${a}" -> "${b}"`).join('; ')}` : ''}`];
         let i = 0;
         for (const g of groupBySection(w.steps)) {
           out.push(g.name ? `## ${g.name}` : '##');
@@ -1378,6 +1477,7 @@ server.registerTool(
         const w = readPlaybook(n);
         const what = patchPlaybook(w, {step, change, rename, dropFields, remove, add}, approve);
         writePlaybook(w, `patch ${what}`.slice(0, 200));
+        if (pendingRepair?.name === n) pendingRepair = null;
         return toContent({text: `Routine "${n}" is now v${w.version}.\n${what}\n(workflow restore name:"${n}" version:${w.version - 1} undoes this.)`});
       }
       if (action === 'history') {
@@ -1412,6 +1512,7 @@ server.registerTool(
           writePlaybook(w, `appended ${list.length} step${list.length > 1 ? 's' : ''}`);
           list = w.steps;
         } else {
+          routineHosts.add(site || lastWhere?.host || '');
           w = {name: n, description: description || '', site: site || lastWhere?.host || '', steps: list, ...(fs.existsSync(wfFile(n)) ? {aliases: readPlaybook(n).aliases} : {})};
           writePlaybook(w, `saved ${list.length} steps`);
         }
@@ -1430,6 +1531,7 @@ server.registerTool(
       const wantsAsk = x => include === 'all' || (Array.isArray(include) && include.some(k => x.ask.toLowerCase().includes(k.toLowerCase())));
       const skipped = all.filter(x => x.ask && !wantsAsk(x));
       const list = all.filter(x => !x.ask || wantsAsk(x)).filter(x => !sections || sections.some(k => (x.section || '').toLowerCase() === k.toLowerCase()));
+      routineHosts.add(w.site || lastWhere?.host || '');
       const risky = riskySteps(list);
       if (risky.length && !approve) {
         throw new Error(`Routine "${n}" clicks ${risky.map(x => `"${x.text}"`).join(', ')}. Ask the user, then run again with approve:true.`);
@@ -1440,15 +1542,22 @@ server.registerTool(
       let last = null;
       let ran = 0;
       let failNote = '';
+      let failStep = 0;
       for (const g of groups) {
         const gs = g.steps.map(({__s, __a, __n, ...x}) => x);
-        last = await call('act', await prepareSteps({steps: gs}), actTimeout(gs), {browser});
+        inRoutine = true;
+        try {
+          last = await call('act', await prepareSteps({steps: gs}), actTimeout(gs), {browser});
+        } finally {
+          inRoutine = false;
+        }
         ran += gs.length;
         healed.push(...(last.healed || []));
         out.push(`${groups.length > 1 || g.steps[0].__s ? `## ${g.steps[0].__s || 'steps'}\n` : ''}${last.text}`);
         if (last.isError) {
           const k = Number(String(last.text).match(/^✗ (\d+)\./m)?.[1] || 0);
           const stepNo = k ? g.steps[k - 1]?.__n : null;
+          failStep = stepNo || 0;
           failNote = stepNo
             ? `FAILED at playbook step ${stepNo}${g.steps[0].__s ? ` (${g.steps[0].__s})` : ''}: ${stepText(w.steps[stepNo - 1])}\nThe steps after it did not run. Read the page now (look with form:true), then repair it for good with workflow patch name:"${n}" step:${stepNo} rename:{"old label":"new label"} (or change / remove / add), and run again.`
             : 'FAILED: a step could not run. Read the page (look with form:true), then fix the routine with workflow patch.';
@@ -1476,6 +1585,9 @@ server.registerTool(
           healNote = `Label changes handled automatically (saved as aliases in the routine): ${done.join('; ')}.`;
         }
       }
+      recordRun(n, {ok: !last?.isError, failStep, healed: healed.length});
+      if (last?.isError) pendingRepair = {name: n, step: failStep, host: w.site || lastWhere?.host || ''};
+      else if (pendingRepair?.name === n) pendingRepair = null;
       const warn = (out.join('\n').match(/⚠/g) || []).length;
       let text = `Routine "${n}" v${w.version || 1}: ran ${ran} of ${all.length} steps${last?.isError ? ' (stopped at a failure)' : ''}${warn ? `, ${warn} validation warning${warn > 1 ? 's' : ''}` : ''}.`;
       if (failNote) text += `\n${failNote}`;

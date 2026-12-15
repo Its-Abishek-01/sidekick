@@ -1226,6 +1226,15 @@
     });
   }
 
+  // Dropdown options seen while filling, so Sidekick can remember them per page.
+  let optionsSeen = [];
+  function noteOptions(el, opts) {
+    try {
+      const texts = opts.map(o => o.text).filter(Boolean).map(t => t.slice(0, 60)).slice(0, 40);
+      if (texts.length) optionsSeen.push({label: nameOf(el, kindOf(el) || 'combobox'), opts: texts});
+    } catch {}
+  }
+
   async function pickFromPopup(el, value) {
     let opts = visibleOptions(el);
     if (!opts.length || el.getAttribute('aria-expanded') !== 'true') {
@@ -1237,6 +1246,7 @@
       opts = got || [];
     }
     if (!opts.length) throw new Error(`Opened ${describe(el)} but no options appeared.`);
+    noteOptions(el, opts);
     const hit = matchOption(opts, value);
     if (!hit) {
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true}));
@@ -1301,6 +1311,7 @@
         const o = visibleOptions(el);
         return o.length ? o : null;
       }, 1200);
+      if (opts) noteOptions(el, opts);
       const hit = opts && matchOption(opts, str);
       if (hit) {
         click(hit.el);
@@ -1851,8 +1862,10 @@
       const mut = mutN;
       learnNote = null;
       hintUsed = false;
+      optionsSeen = [];
       const r = await api.runStep(s);
       r.mut = mut;
+      if (optionsSeen.length) r.optionsSeen = optionsSeen;
       if (r.ok && learnNote) r.learn = learnNote;
       if (hintUsed) r.fast = true;
       return r;

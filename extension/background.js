@@ -1413,12 +1413,13 @@ async function withHints(tab, step, loc) {
 }
 
 async function learnLocators(tab, r, learned) {
-  if (!r.learn && !r.learnFields?.length) return;
+  if (!r.learn && !r.learnFields?.length && !r.optionsSeen?.length) return;
   const cur = await chrome.tabs.get(tab.id).catch(() => tab);
   const w = locWhere(cur.url);
   if (!w) return;
   if (r.learn) learned.push({host: w.host, key: `${w.path}|${locLabel(r.learn.text)}|${r.learn.role || ''}`, sel: r.learn.sel});
   for (const f of r.learnFields || []) learned.push({host: w.host, key: `${w.path}|${locLabel(f.label)}|`, sel: f.sel});
+  for (const o of r.optionsSeen || []) learned.push({host: w.host, key: `${w.path}|${locLabel(o.label)}|~options`, opts: o.opts});
 }
 
 async function runStep(tab, s) {

@@ -327,3 +327,12 @@ unusual custom widgets, iframes).
   a bug from (d): sections were never split into separate acts. Fixture
   `adset.html?v=2` renames labels; 42/42. Still to do: per-playbook run stats and
   "needs review" flags, the save/repair nudges, dropdown options in locators.
+- **2026-12-15 (23)** - Finished the self-correcting plan (v0.1.17). Run stats
+  (`~/.sidekick/playbook-stats.json`, local): runs, last ok, `NEEDS REVIEW` /
+  `unstable` flags in `workflow list`/`show`. Nudges (once each): save a flow
+  after ~6 working steps on a site with no routine used; record a hand fix after
+  a routine failure. Remembered dropdown options: `locators/<host>.json` entries
+  `<path>|<label>|~options` filled from `look form:true` (select, radio-group)
+  and from opened custom dropdowns; shown as `[known options: ...]` in the form
+  view. Fixture got a custom CTA combobox; tests 43/43. Next: a real run on the
+  Meta ad-set editor to see what breaks.

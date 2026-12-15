@@ -136,6 +136,15 @@ the browser's "debugging this browser" bar may flash; asking for only the
   sleeping extension worker), the question is kept for 45 s and the answer is
   delivered when the browser reconnects.
 
+## Remembered dropdown options
+
+Options of dropdowns are saved per page in the same `locators/<host>.json` file:
+native selects and radio groups from every `look form:true`, custom dropdowns
+(`combobox`) the first time one is opened by a `set` or `fill`. The next
+`look form:true` shows them next to the dropdown (`combobox "Call to action" ...
+[known options: Learn more | Sign up | Send message]`), so the AI can choose a valid
+value without opening it.
+
 ## Self-correcting playbooks
 
 A playbook is meant to keep working when a site changes a little:
@@ -156,6 +165,14 @@ A playbook is meant to keep working when a site changes a little:
   log; `workflow restore name version` brings one back (as a new version); the
   last 5 versions are kept in `playbooks/.history/`. `save` with `append:true`
   adds steps to an existing routine.
+- **Run statistics** are kept on this PC (`~/.sidekick/playbook-stats.json`, not in
+  the memory repo). `workflow list` and `show` print how often a routine ran, when it
+  last worked and a flag: `NEEDS REVIEW: last run failed at step 4`, or `unstable`
+  when 2 of the last 5 runs failed.
+- **Two one-line nudges**, each at most once: after about 6 working steps on a site
+  where no routine was saved or run, "save it: workflow save ... fromLast:N"; and
+  after a routine failed and you then did the step by hand on that site, "record the
+  fix: workflow patch ...".
 - **Guards:** a patch cannot change an `ask` item or turn a step into a risky
   click without `approve:true`, and the secret check still applies.
 
