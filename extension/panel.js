@@ -34,8 +34,35 @@ const CONN_TEXT = {
   badcode: 'pairing code rejected',
 };
 
+// Theme: Auto follows the browser; the pick is remembered.
+function applyTheme(t) {
+  const v = t === 'light' || t === 'dark' ? t : 'auto';
+  if (v === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = v;
+  for (const b of document.querySelectorAll('#theme button')) b.classList.toggle('on', b.dataset.theme === v);
+}
+chrome.storage.local.get('panelTheme').then(r => applyTheme(r.panelTheme));
+$('theme').addEventListener('click', e => {
+  const t = e.target.dataset?.theme;
+  if (!t) return;
+  applyTheme(t);
+  chrome.storage.local.set({panelTheme: t});
+});
+
 let showAll = false;
 const RECENT = 6;
+let say = null; // {text, mood, until}: a short-lived line, such as "Done" or "Got it"
+function sayFor(text, mood, ms) {
+  say = {text, mood, until: Date.now() + ms};
+  setTimeout(() => currentState && render(currentState), ms + 50);
+  if (currentState) render(currentState);
+}
+function setBot(mood, text) {
+  $('botSvg').dataset.mood = mood;
+  $('bot').className = 'bot m-' + mood;
+  $('activity').textContent = text.length > 140 ? text.slice(0, 137) + '…' : text;
+}
+const wasBusy = new Map();
 const fmtMs = ms => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
 
 function render(s) {
@@ -70,9 +97,13 @@ function render(s) {
 
   recState = s.rec || recState;
   $('recBadge').hidden = !recState.on;
-  if (unpaired) return;
+  if (unpaired) {
+    $('stats').hidden = true;
+    setBot('idle', "Hi, I'm Sidekick. Paste the pairing code and I'll get to work.");
+    return;
+  }
 
-  $('noagent').hidden = live.length > 0 || conn === 'connecting';
+  $('noagent').hidden = true;
   $('agents').hidden = live.length <= 1;
   if (live.length > 1) {
     $('agents').replaceChildren(
@@ -123,9 +154,23 @@ function render(s) {
   $('pause').hidden = conn !== 'connected';
 
   const activity = active?.activity || 'Idle';
-  $('activity').textContent = paused ? `Paused. ${agent} will wait until you resume.` : /^Idle/.test(activity) ? `Idle. Waiting for ${agent}.` : activity;
-  $('activity').classList.toggle('busy', !paused && !/^Idle/.test(activity));
-  $('activity').classList.toggle('paused', paused);
+  const busy = !paused && !/^Idle/.test(activity);
+  const st0 = active?.stats;
+  const key = active?.port;
+  if (wasBusy.get(key) && !busy && !paused && st0?.calls && !active?.ask) {
+    const lastBad = [...s.log].reverse().find(e => e.ms != null);
+    if (lastBad && !lastBad.ok) say = {text: `That step failed: ${lastBad.text}`, mood: 'error', until: Date.now() + 15000};
+    else say = {text: `Done. ${st0.calls} step${st0.calls > 1 ? 's' : ''}, ${fmtMs(st0.ms)}.`, mood: 'happy', until: Date.now() + 8000};
+    setTimeout(() => currentState && render(currentState), say.until - Date.now() + 50);
+  }
+  wasBusy.set(key, busy);
+  if (say && Date.now() >= say.until) say = null;
+  if (active?.ask) setBot('ask', 'I need you for this one.');
+  else if (paused) setBot('paused', `Paused. I'll wait until you press Resume.`);
+  else if (!live.length) setBot('paused', conn === 'connecting' ? 'Connecting…' : "Nobody's here yet. Start Claude Code and I'll connect.");
+  else if (busy) setBot('work', activity);
+  else if (say) setBot(say.mood, say.text);
+  else setBot('idle', `Ready when ${agent} is.`);
 
   $('ask').hidden = !active?.ask;
   $('askTitle').textContent = `${agent} needs you`;
@@ -204,6 +249,7 @@ function sendNote() {
   if (!text) return;
   port.postMessage({type: 'note', port: activeSession?.port, text});
   $('note').value = '';
+  sayFor(`Got it. I'll pass that to ${activeSession?.agent || 'Claude'}.`, 'happy', 4000);
 }
 $('noteForm').addEventListener('submit', e => {
   e.preventDefault();

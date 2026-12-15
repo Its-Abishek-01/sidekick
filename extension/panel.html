@@ -16,6 +16,29 @@
     <button id="pause" class="btn" title="Pause or resume this agent">Pause</button>
   </header>
 
+  <section id="bot" class="bot">
+    <svg id="botSvg" class="botSvg" data-mood="idle" viewBox="0 0 16 16" width="64" height="64" shape-rendering="crispEdges" aria-hidden="true">
+      <g class="body">
+        <g class="ant"><rect x="7" y="0" width="2" height="2" fill="#f59e0b"/><rect x="7" y="2" width="2" height="2" fill="#f59e0b"/></g>
+        <rect x="2" y="4" width="12" height="9" fill="#f59e0b"/>
+        <rect x="0" y="7" width="2" height="4" fill="#f59e0b"/>
+        <rect x="14" y="7" width="2" height="4" fill="#f59e0b"/>
+        <g class="eyes">
+          <g class="eyes-open"><rect x="4" y="7" width="2" height="2" fill="#1c1c24"/><rect x="10" y="7" width="2" height="2" fill="#1c1c24"/></g>
+          <g class="eyes-wide"><rect x="4" y="6" width="2" height="3" fill="#1c1c24"/><rect x="10" y="6" width="2" height="3" fill="#1c1c24"/></g>
+          <g class="eyes-shut"><rect x="4" y="8" width="2" height="1" fill="#1c1c24"/><rect x="10" y="8" width="2" height="1" fill="#1c1c24"/></g>
+        </g>
+        <g class="m-smile"><rect x="6" y="11" width="4" height="1" fill="#1c1c24"/><rect x="5" y="10" width="1" height="1" fill="#1c1c24"/><rect x="10" y="10" width="1" height="1" fill="#1c1c24"/></g>
+        <g class="m-flat"><rect x="6" y="11" width="4" height="1" fill="#1c1c24"/></g>
+        <g class="m-frown"><rect x="6" y="11" width="4" height="1" fill="#1c1c24"/><rect x="5" y="12" width="1" height="1" fill="#1c1c24"/><rect x="10" y="12" width="1" height="1" fill="#1c1c24"/></g>
+      </g>
+    </svg>
+    <div class="bubble">
+      <div id="activity" class="activity">Hi, I'm Sidekick.</div>
+      <div id="stats" class="stats" hidden></div>
+    </div>
+  </section>
+
   <section id="pairing" class="pairing" hidden>
     <h2>Connect this browser</h2>
     <ol>
@@ -48,11 +71,6 @@
       </form>
     </section>
 
-    <section class="now">
-      <div id="activity" class="activity">Idle</div>
-      <div id="stats" class="stats" hidden></div>
-    </section>
-
     <main id="log" class="log" aria-live="polite"></main>
     <button id="logMore" class="linkBtn" type="button" hidden>Show earlier steps</button>
 
@@ -66,6 +84,9 @@
       <details id="settings" class="more">
         <summary>More</summary>
         <div class="moreBody">
+          <div class="themeRow"><span class="small muted">Theme</span>
+            <div class="seg" id="theme"><button type="button" data-theme="auto">Auto</button><button type="button" data-theme="light">Light</button><button type="button" data-theme="dark">Dark</button></div>
+          </div>
           <div class="group">
             <button id="share" class="btn small" title="Add this tab to the Claude tab group so Claude can work in it">Let Claude use this tab</button>
             <button id="clear" class="btn small ghost">Clear activity</button>

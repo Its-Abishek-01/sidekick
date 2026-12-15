@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sidekick for Claude",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Lets Claude Code work in your Chrome tabs, with a side panel to watch, pause and talk to it.",
   "minimum_chrome_version": "120",
   "permissions": [

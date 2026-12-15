@@ -344,4 +344,11 @@ unusual custom widgets, iframes).
   card (ports stay under More); activity shows the last 6 steps with "Show earlier
   steps"; the note box is one line; everything else (use this tab, recording,
   names, pairing, ports, clear) is under More. Orange accent. Tests 43/43 + agents.
-  Next: the pixel bot mascot that speaks in the panel.
+- **2026-12-15 (25)** - Pixel bot and theme choice (v0.1.19). The orange pixel bot
+  (logo option 1) sits at the top of the panel with a speech bubble; moods idle,
+  work (eyes look around, antenna pulses), ask (hops, wide eyes), paused (eyes shut),
+  error (frown), happy; lines come from agent state ("Filling ...", "I need you for
+  this one.", "Done. 12 steps, 5.4s.", "Got it. I'll pass that to Claude."). It
+  replaces the old activity line. More > Theme: Auto / Light / Dark, remembered in
+  `chrome.storage.local.panelTheme`; dark colours lifted for contrast. Fixed a CSS
+  clash where `.ask` styled the "needs you" badge as a card.
