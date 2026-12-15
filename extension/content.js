@@ -1279,7 +1279,7 @@
     const str = typeof value === 'boolean' ? value : String(value ?? '');
     const isRadio = kind === 'radio' || el.getAttribute('role') === 'radiogroup';
     if (kind === 'checkbox' || kind === 'switch' || (kind === 'radio' && typeof value === 'boolean')) {
-      return setChecked(el, toBool(value));
+      return await setChecked(el, toBool(value));
     }
     if (isRadio) {
       const radios = radiosOf(el);
@@ -1348,14 +1348,20 @@
     return undefined;
   }
 
-  function setChecked(el, want) {
+  // Frameworks such as Meta's update the checked state a moment after the click.
+  // Wait for it before deciding it failed, and never click the label too: that
+  // would toggle the box back.
+  async function setChecked(el, want) {
     if (isChecked(el) === want) return `${describe(el)} already ${want ? 'on' : 'off'}`;
     const note = click(el);
-    if (isChecked(el) !== want) for (const l of el.labels || []) if (isChecked(el) !== want) l.click();
-    if (isChecked(el) !== want) throw new Error(`Could not turn ${want ? 'on' : 'off'} ${describe(el)}.${note}`);
+    let ok = await waitFor(() => isChecked(el) === want, 400);
+    if (!ok) {
+      for (const l of el.labels || []) l.click();
+      ok = await waitFor(() => isChecked(el) === want, 400);
+    }
+    if (!ok) throw new Error(`Could not turn ${want ? 'on' : 'off'} ${describe(el)}.${note}`);
     return `turned ${want ? 'on' : 'off'} ${describe(el)}`;
   }
-
 
   // ---------------------------------------------------------------- set --
   // Fill many fields by label in one step: {do:'set', fields:{"Budget type":"Daily", ...}}.
@@ -1915,7 +1921,7 @@
           case 'check':
           case 'uncheck': {
             const prev = isChecked(need());
-            return {ok: true, msg: setChecked(el, s.do === 'check'), ref: refOf(el), prev};
+            return {ok: true, msg: await setChecked(el, s.do === 'check'), ref: refOf(el), prev};
           }
           case 'press':
             if (!s.key) throw new Error('press needs "key".');
