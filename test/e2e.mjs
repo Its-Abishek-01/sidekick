@@ -438,6 +438,30 @@ await check('form view: whole page in one call with summary, errors, required fi
   assert.match(again.text, /^Unchanged since the previous look/);
 });
 
+await check('set: many fields by label in one step, with saved values and validation errors', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor for set');
+  await tool('look', {form: true}, 'prime lazy sections');
+  const r1 = await tool(
+    'act',
+    {steps: [{do: 'set', fields: {'Budget type': 'Lifetime budget', 'Daily budget': '100', 'End date': '2026-12-30', 'End time': '6:30 PM', Messenger: true, 'No such field': 'x'}}]},
+    'set fields (one invalid amount, one missing field)',
+  );
+  assert.match(r1.text, /set 5 of 6 fields/);
+  assert.match(r1.text, /✓ Budget type = "Lifetime budget"/);
+  assert.match(r1.text, /⚠ Daily budget = "100" - Budget must be at least INR 279\.66/);
+  assert.match(r1.text, /✓ End date = "12\/30\/2026"/);
+  assert.match(r1.text, /✓ End time = "06:30 PM"/);
+  assert.match(r1.text, /✓ Messenger = "on"/);
+  assert.match(r1.text, /✗ No such field: No field matches/);
+  const r2 = await tool('act', {steps: [{do: 'set', fields: {'Budget & schedule > Daily budget': '400'}}]}, 'set with section prefix');
+  assert.match(r2.text, /✓ Budget & schedule > Daily budget = "400"/);
+  assert.doesNotMatch(r2.text, /⚠/);
+  const u = await tool('workflow', {action: 'undo'}, 'undo set');
+  assert.match(u.text, /Undid 1 step/);
+  const f = await tool('find', {query: 'Daily budget'}, 'find after undo');
+  assert.match(f.text, /= "100"/);
+});
+
 await check('hidden tab: Sidekick shows it before reading and says so', async () => {
   await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor again');
   await panel.bringToFront();

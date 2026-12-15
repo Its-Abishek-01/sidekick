@@ -1285,6 +1285,202 @@
     return `turned ${want ? 'on' : 'off'} ${describe(el)}`;
   }
 
+
+  // ---------------------------------------------------------------- set --
+  // Fill many fields by label in one step: {do:'set', fields:{"Budget type":"Daily", ...}}.
+  // Labels may carry a section: "Budget & schedule > Daily budget".
+  const NOT_FIELD = new Set(['link', 'tab', 'menuitem', 'option', 'treeitem', 'table']);
+
+  function findField(label) {
+    const parts = String(label).split(/\s*[›>]\s*/).filter(Boolean);
+    const want = norm(parts.pop() || '');
+    const sec = parts.length ? norm(parts.join(' ')) : '';
+    let section = '';
+    const hits = [];
+    for (const it of collect({scope: 'all', rich: true}).items) {
+      if (it.head) {
+        section = it.head.replace(/^#+\s*/, '').replace(/^\[|\]$/g, '');
+        continue;
+      }
+      const kind = it.line.split(' ')[1];
+      if (NOT_FIELD.has(kind)) continue;
+      if (kind === 'button' && !/listbox|menu|true/.test(it.el.getAttribute('aria-haspopup') || '')) continue;
+      if (sec && !norm(section).includes(sec)) continue;
+      const name = norm(kind === 'radio-group' ? it.name || '' : nameOf(it.el, kind));
+      let s = 0;
+      if (name === want) s = 100;
+      else if (name.startsWith(want)) s = 60;
+      else if (want.length > 2 && name.includes(want)) s = 40;
+      if (s) hits.push({s, it, kind, section});
+    }
+    // Labeled groups of segments (hour / minute / AM-PM, day / month / year).
+    for (const g of document.querySelectorAll('[role=group],fieldset')) {
+      if (!visibleBox(g) || !segmentsOf(g)) continue;
+      const name = norm(textOfIds(g, 'aria-labelledby') || g.getAttribute('aria-label') || g.querySelector('legend')?.innerText || '');
+      let sc = 0;
+      if (name === want) sc = 100;
+      else if (name && want.length > 2 && name.includes(want)) sc = 40;
+      if (sc) hits.push({s: sc, it: {el: g, name, line: 'e0 group'}, kind: 'group', section: ''});
+    }
+    if (!hits.length) return {error: `No field matches ${q(label)}.${suggest(want)}`};
+    const top = Math.max(...hits.map(h => h.s));
+    const best = hits.filter(h => h.s === top);
+    const secs = [...new Set(best.map(h => h.section))];
+    if (secs.length > 1 && !sec) {
+      return {error: `${q(label)} is ambiguous (in: ${secs.map(q).join(', ')}). Use "Section > ${label}".`};
+    }
+    return {hit: best[0]};
+  }
+
+  function parseTime(v) {
+    const m = String(v).trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i);
+    if (!m) return null;
+    let h = Number(m[1]);
+    const min = Number(m[2] ?? 0);
+    let ap = m[3] ? m[3].toUpperCase() : '';
+    if (min > 59 || h > 24 || (ap && (h < 1 || h > 12))) return null;
+    if (!ap) ap = h >= 12 && h < 24 ? 'P' : 'A';
+    const h12 = h % 12 || 12;
+    const h24 = ap === 'P' ? (h % 12) + 12 : h % 12;
+    return {h12, h24: m[3] ? h24 : h % 24, min, ap};
+  }
+  const two = n => String(n).padStart(2, '0');
+
+  function parseDate(v) {
+    const s = String(v).trim();
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) return {y: +m[1], mo: +m[2], d: +m[3]};
+    const t = Date.parse(s);
+    if (Number.isNaN(t) || /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(s)) return null;
+    const d = new Date(t);
+    return {y: d.getFullYear(), mo: d.getMonth() + 1, d: d.getDate()};
+  }
+
+  // The date pattern a field expects, from its placeholder, label or current value.
+  function datePattern(el) {
+    const hint = `${el.getAttribute('placeholder') || ''} ${el.getAttribute('aria-label') || ''} ${el.value || ''}`;
+    const m = hint.match(/\b(dd|mm|yyyy|yy)\s*([\/.\-])\s*(dd|mm|yyyy|yy)\s*\2\s*(dd|mm|yyyy|yy)\b/i);
+    if (m) return {order: [m[1], m[3], m[4]].map(x => x.toLowerCase()), sep: m[2]};
+    const v = String(el.value || '').match(/^(\d{1,4})([\/.\-])(\d{1,2})\2(\d{1,4})$/);
+    if (v && v[1].length === 4) return {order: ['yyyy', 'mm', 'dd'], sep: v[2]};
+    return null;
+  }
+  function formatDate(d, p) {
+    const part = {yyyy: String(d.y), yy: String(d.y).slice(2), mm: two(d.mo), dd: two(d.d)};
+    return p.order.map(x => part[x]).join(p.sep);
+  }
+
+  function segmentsOf(el) {
+    const segs = [...el.querySelectorAll('[role=spinbutton],input:not([type=hidden]),[contenteditable=true]')].filter(visibleBox);
+    return segs.length >= 2 ? segs : null;
+  }
+
+  function typeInto(seg, text) {
+    if (seg.localName === 'input' || seg.localName === 'textarea') {
+      setText(seg, text);
+      return;
+    }
+    seg.focus({preventScroll: true});
+    for (const ch of text) {
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        seg.dispatchEvent(new KeyboardEvent(type, {key: ch, code: /\d/.test(ch) ? 'Digit' + ch : 'Key' + ch.toUpperCase(), bubbles: true, cancelable: true}));
+      }
+      if (/\d/.test(ch)) seg.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: ch}));
+    }
+  }
+
+  function setTime(el, value) {
+    const t = parseTime(value);
+    if (!t) throw new Error(`Cannot read the time ${q(value)}. Use e.g. "6:30 PM" or "18:30".`);
+    if (el.localName === 'input' && el.type === 'time') {
+      nativeSetValue(el, `${two(t.h24)}:${two(t.min)}`);
+      return;
+    }
+    const segs = segmentsOf(el);
+    if (!segs) throw new Error(`${describe(el)} is not a time field I can fill (no hour/minute segments).`);
+    const by = re => segs.find(s => re.test(`${s.getAttribute('aria-label') || ''} ${s.getAttribute('placeholder') || ''}`));
+    const hour = by(/hour|\bhh\b/i) || segs[0];
+    const minute = by(/minute|\bmm\b/i) || segs[1];
+    const period = by(/am|pm|period|meridiem/i) || (segs.length > 2 ? segs[2] : null);
+    const twelve = Boolean(period);
+    typeInto(hour, two(twelve ? t.h12 : t.h24));
+    typeInto(minute, two(t.min));
+    if (period) typeInto(period, t.ap);
+  }
+
+  function setDate(el, value) {
+    const d = parseDate(value);
+    if (el.localName === 'input' && el.type === 'date') {
+      if (!d) throw new Error(`Cannot read the date ${q(value)}. Use YYYY-MM-DD.`);
+      nativeSetValue(el, `${d.y}-${two(d.mo)}-${two(d.d)}`);
+      return;
+    }
+    const pat = d && datePattern(el);
+    const text = d && pat ? formatDate(d, pat) : String(value);
+    setText(el, text);
+  }
+
+  const isTimeField = (el, name) =>
+    (el.localName === 'input' && el.type === 'time') || (!el.matches?.('input,textarea,select') && /\btime\b/i.test(name) && segmentsOf(el));
+  const isDateField = (el, name) =>
+    (el.localName === 'input' && el.type === 'date') ||
+    (el.localName === 'input' && /\bdate\b/i.test(`${name} ${el.getAttribute('placeholder') || ''}`) && !el.type?.match(/checkbox|radio/));
+
+  async function setOne(hit, value) {
+    const el = hit.it.el;
+    const kind = kindOf(el) || hit.kind;
+    const name = hit.it.name || nameOf(el, kind);
+    if (isSensitive(el, name) && kind !== 'checkbox') {
+      throw Object.assign(new Error('sensitive field: leave it for the user (ask_user)'), {sensitive: true});
+    }
+    const prev = prevOf(el);
+    if (isTimeField(el, name)) setTime(el, value);
+    else if (isDateField(el, name)) setDate(el, value);
+    else await fill(el, value);
+    return {prev};
+  }
+
+  async function setFields(fields) {
+    const entries = Array.isArray(fields) ? fields.map(f => [f.label, f.value]) : Object.entries(fields || {});
+    if (!entries.length) throw new Error('set needs "fields": {"Label": value, ...}.');
+    const results = [];
+    const undoSteps = [];
+    for (const [label, value] of entries) {
+      const found = findField(label);
+      if (found.error) {
+        results.push({label, ok: false, err: found.error});
+        continue;
+      }
+      const {hit} = found;
+      try {
+        const {prev} = await setOne(hit, value);
+        const ref = refOf(hit.it.el);
+        results.push({label, ok: true, ref, kind: hit.kind});
+        if (prev !== undefined && String(prev) !== String(value)) undoSteps.push({do: 'fill', ref, value: prev});
+      } catch (e) {
+        results.push({label, ok: false, sensitive: Boolean(e.sensitive), err: String(e.message || e)});
+      }
+    }
+    return {results, undoSteps};
+  }
+
+  // Saved value + error of a field after the page has reacted.
+  function fieldState(ref) {
+    const el = elOf(ref);
+    if (!el) return {gone: true};
+    const kind = kindOf(el) || 'group';
+    let value;
+    if (kind === 'group' || (!kindOf(el) && el.querySelector)) {
+      const segs = segmentsOf(el);
+      value = segs ? segs.map(s => ('value' in s && s.localName !== 'div' ? s.value : '') || clean(s.innerText || s.textContent, 10)).join(':').replace(/:([AP]M?)$/i, ' $1') : clean(el.innerText, 60);
+    } else {
+      value = el.getAttribute('role') === 'radiogroup' ? clean(([...el.querySelectorAll('[role=radio]')].find(isChecked)?.innerText) || '', 60) : valueOf(el, kind);
+    }
+    let err = errorOf(el);
+    if (!err && el.parentElement) err = errorOf(el.parentElement) || '';
+    return {value: value ?? '', err};
+  }
+
   const KEYS = {
     Enter: [13, 'Enter'], Tab: [9, 'Tab'], Escape: [27, 'Escape'], Esc: [27, 'Escape'], Backspace: [8, 'Backspace'],
     Delete: [46, 'Delete'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], ArrowLeft: [37, 'ArrowLeft'],
@@ -1395,6 +1591,7 @@
     quietFor: () => Math.round(performance.now() - lastMutation),
     settleInfo: () => ({quiet: Math.round(performance.now() - lastMutation), mut: mutN}),
     vis: () => ({state: document.visibilityState, focus: document.hasFocus()}),
+    fieldStates: ({refs = []} = {}) => refs.map(fieldState),
     // The whole page as one structured view: summary, errors, dialogs, then every
     // field and button grouped by section, with value and error state.
     form({max = 400} = {}) {
@@ -1580,6 +1777,17 @@
               return {ok: true, trusted: {type: 'insertText', text: String(s.value ?? '')}, msg: `filled ${describe(e)} (trusted)`, ref: refOf(e)};
             }
             return {ok: true, msg: await fill(e, s.value), ref: refOf(e), prev};
+          }
+          case 'set': {
+            const {results, undoSteps} = await setFields(s.fields);
+            const bad = results.filter(r => !r.ok && !r.sensitive);
+            return {
+              ok: bad.length === 0,
+              sensitive: bad.length === 0 && results.some(r => r.sensitive),
+              msg: `set ${results.filter(r => r.ok).length} of ${results.length} fields`,
+              set: results,
+              undoSteps,
+            };
           }
           case 'check':
           case 'uncheck': {

@@ -175,12 +175,13 @@ extension reload). See README "Memory". v0.1.9 added the `workflow` tool
 (saved routines + undo; extension reload needed for undo data). Next: `look` diff mode,
 shorter tool descriptions, prefetch page view in `open`.
 
-## Ads Manager editor work (v0.1.11 done: steps a and b)
+## Ads Manager editor work (v0.1.12 done: steps a, b and c)
 
 Plan from the user's Meta WhatsApp-ad run: (a) hidden tab + lazy sweep + names
 for unlabeled controls [done]; (b) one full-page `form` view (`look form:true`)
 with sections, values, errors [done]; (c) `set` step: fill many fields by label (comboboxes, segmented
-time, date pickers) returning saved values and validation errors; (d) learned
+time, date pickers) returning saved values and validation errors [done; real Meta
+calendar popups not handled, only typed dates]; (d) learned
 locators per site + playbooks with optional / ask-first items; (e) accept
 `do:"key"`, Brave disconnect on `ask_user` (keepalive). Test target: ad-set
 editor (Budget & schedule, Conversion location) and ad editor (Ad creative).

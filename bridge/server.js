@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.11';
+const VERSION = '0.1.12';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -383,7 +383,7 @@ function recordTrail(method, params, result, err, ms = 0) {
     const entry = {t: new Date().toISOString(), tool: method, ...where, ok: !err && !result?.isError, ms, tok: estTokens(result)};
     if (method === 'act' && Array.isArray(params?.steps)) {
       // Step kind and the visible label of the target; never the typed value.
-      entry.steps = params.steps.slice(0, 12).map(s => ({do: s.do, target: String(s.text || s.key || '').slice(0, 40)}));
+      entry.steps = params.steps.slice(0, 12).map(s => ({do: s.do, target: String(s.do === 'set' ? Object.keys(s.fields || {}).join(', ') : s.text || s.key || '').slice(0, 60)}));
     }
     if (err || result?.isError) entry.err = String(err?.message || err || result?.text || '').replace(/\d{5,}/g, '#').slice(0, 160);
     runLog.push(entry);
@@ -559,8 +559,12 @@ const target = {
 
 const Step = z.object({
   do: z
-    .enum(['click', 'fill', 'check', 'uncheck', 'press', 'hover', 'focus', 'scroll', 'upload', 'wait', 'goto', 'back', 'reload'])
-    .describe('Action to run.'),
+    .enum(['click', 'fill', 'set', 'check', 'uncheck', 'press', 'hover', 'focus', 'scroll', 'upload', 'wait', 'goto', 'back', 'reload'])
+    .describe('Action to run. set fills many fields by label in one step (see fields).'),
+  fields: z
+    .record(z.union([z.string(), z.number(), z.boolean()]))
+    .optional()
+    .describe('set: {"Field label": value, ...}. Works for text, select, custom dropdown/combobox, radio group (option text), checkbox (true/false), time ("6:30 PM", also segmented hour/minute inputs) and date ("2026-12-30", converted to the field\'s format). Prefix a section to disambiguate: "Budget & schedule > Daily budget". The reply gives each saved value and any validation error.'),
   ...target,
   value: z
     .union([z.string(), z.number(), z.boolean()])

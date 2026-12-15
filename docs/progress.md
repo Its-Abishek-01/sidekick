@@ -276,3 +276,13 @@ unusual custom widgets, iframes).
   `legend`, dialog titles, and bold short text lines as section titles).
   Sweeps first. Fixture `adset.html` got a div-style section and a field
   with an error; 36/36.
+- **2026-12-15 (18)** - Step (c), `set` (v0.1.12). `act` step `set` fills many
+  fields by label (section prefix `A > B`), using the existing `fill` for
+  text/select/combobox/radio/checkbox plus new handlers for time (native, or
+  hour/minute/AM-PM segments typed digit by digit) and date (native, or text
+  converted to the field's pattern from placeholder/value). After the page
+  settles (150 ms quiet, up to 1.5 s) the reply gives each field's saved value
+  and validation error. Labeled segment groups (`role=group`) count as fields.
+  Undo covers `set`. Fixture `adset.html`: select, masked date, segmented time,
+  budget minimum check; 37/37. Not verified on real Meta (its segmented time
+  and calendar widgets may need the trusted-input path).

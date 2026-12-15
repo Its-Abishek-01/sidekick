@@ -40,8 +40,13 @@ const TEMPLATES = {
     <div class="adrow"><div class="box" role="checkbox" aria-checked="true" tabindex="0"></div><span>Instagram</span></div>
     <div class="adrow"><div class="box" role="checkbox" aria-checked="false" tabindex="0"></div><span>WhatsApp</span></div>`,
   budget: `
+    <label for="btype">Budget type</label> <select id="btype"><option>Daily budget</option><option>Lifetime budget</option></select><br>
     <label for="amount">Daily budget</label> <input id="amount" type="text" value="" aria-describedby="amtError" aria-invalid="true"><div id="amtError" class="err">Budget must be at least INR 279.66</div>
-    <label for="end">End date</label> <input id="end" type="text" value="">`,
+    <label for="end">End date</label> <input id="end" type="text" value="" placeholder="mm/dd/yyyy"><br>
+    <div role="group" aria-label="End time" class="seg">
+      <div role="spinbutton" aria-label="hours" tabindex="0" data-seg="h">hh</div>:<div role="spinbutton" aria-label="minutes" tabindex="0" data-seg="m">mm</div>
+      <div role="spinbutton" aria-label="AM/PM" tabindex="0" data-seg="p">AM</div>
+    </div>`,
 };
 const done = new Set();
 function render(sec) {
@@ -50,6 +55,18 @@ function render(sec) {
   done.add(name);
   sec.querySelector('.skeleton')?.remove();
   sec.insertAdjacentHTML('beforeend', TEMPLATES[name]);
+  const amt = document.getElementById('amount');
+  if (amt) amt.addEventListener('change', () => {
+    const ok = parseFloat(amt.value) >= 279.66;
+    document.getElementById('amtError').style.display = ok ? 'none' : '';
+    amt.setAttribute('aria-invalid', ok ? 'false' : 'true');
+  });
+  document.querySelectorAll('.seg [role=spinbutton]').forEach(sg => (sg.onkeydown = e => {
+    if (sg.dataset.seg === 'p') { if (/^[ap]$/i.test(e.key)) sg.textContent = e.key.toUpperCase() + 'M'; return; }
+    if (!/^\d$/.test(e.key)) return;
+    const cur = /^\d{1,2}$/.test(sg.textContent) && sg.dataset.typing === '1' ? sg.textContent : '';
+    sg.textContent = (cur + e.key).slice(-2); sg.dataset.typing = cur.length ? '0' : '1';
+  }));
   document.querySelectorAll('.box[role=checkbox]').forEach(b => (b.onclick = () => b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true')));
 }
 const root = document.getElementById('scroller');

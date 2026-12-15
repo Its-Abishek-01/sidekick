@@ -1065,15 +1065,29 @@ const METHODS = {
         r = {ok: false, msg: String(e?.message || e)};
       }
       if (r.ref) touched.add(r.ref);
-      if (r.ok) recordUndo(step, r, undo, irreversible);
+      if (r.ok || step.do === 'set') recordUndo(step, r, undo, irreversible);
+      const lineIdx = lines.length;
       lines.push(`${r.ok ? '✓' : r.sensitive ? '🔒' : '✗'} ${i + 1}. ${r.msg}`);
       addLog(s, r.ok ? 'claude' : 'err', `${r.ok ? '' : '✗ '}${r.msg}`);
 
       // Let the page react; follow full navigations.
       if (step.do !== 'wait' && step.do !== 'goto' && step.do !== 'back' && step.do !== 'reload') {
-        const quiet = step.do === 'fill' || step.do === 'check' || step.do === 'uncheck' ? 50 : 120;
+        const quiet = step.do === 'set' ? 150 : step.do === 'fill' || step.do === 'check' || step.do === 'uncheck' ? 50 : 120;
         const clicky = step.do === 'click' || step.do === 'press';
-        await settle(tab.id, quiet, clicky ? 1500 : 500, {since: r.mut, react: clicky && r.ok ? 250 : 0}).catch(() => {});
+        await settle(tab.id, quiet, clicky ? 1500 : step.do === 'set' ? 1500 : 500, {since: r.mut, react: clicky && r.ok ? 250 : 0}).catch(() => {});
+      }
+      if (r.set) {
+        // Read the saved values and validation errors once the page has reacted.
+        const refs = r.set.filter(f => f.ref).map(f => f.ref);
+        const states = refs.length ? await callFrame(tab.id, 0, 'fieldStates', [{refs}]).catch(() => []) : [];
+        const byRef = new Map(refs.map((ref, i) => [ref, states[i] || {}]));
+        const out = r.set.map(f => {
+          if (!f.ok) return `    ${f.sensitive ? '🔒' : '✗'} ${f.label}: ${f.err}`;
+          const st = byRef.get(f.ref) || {};
+          if (st.gone) return `    ✓ ${f.label} (set, but the field re-rendered; check with look)`;
+          return `    ${st.err ? '⚠' : '✓'} ${f.label} = ${JSON.stringify(st.value ?? '')}${st.err ? ` - ${st.err}` : ''}`;
+        });
+        lines[lineIdx] = `${r.ok ? '✓' : '✗'} ${i + 1}. ${r.msg}:\n${out.join('\n')}`;
       }
       if (n.loads !== loadsBefore) {
         navigated = true;
@@ -1319,13 +1333,15 @@ const METHODS = {
 // What it takes to reverse a step that worked (kept only in the bridge's memory).
 function recordUndo(step, r, undo, irreversible) {
   const where = {ref: step.ref, text: step.text, selector: step.selector, role: step.role};
-  if (step.do === 'fill' && r.prev !== undefined && r.prev !== step.value && String(r.prev) !== String(step.value)) undo.push({do: 'fill', ...where, value: r.prev});
+  if (step.do === 'set') undo.push(...(r.undoSteps || []));
+  else if (step.do === 'fill' && r.prev !== undefined && r.prev !== step.value && String(r.prev) !== String(step.value)) undo.push({do: 'fill', ...where, value: r.prev});
   else if ((step.do === 'check' || step.do === 'uncheck') && r.prev !== undefined && r.prev !== (step.do === 'check')) undo.push({do: step.do === 'check' ? 'uncheck' : 'check', ...where});
   else if (step.do === 'goto') undo.push({do: 'back'});
   else if (step.do === 'click' || step.do === 'press' || step.do === 'upload') irreversible.push(stepLabel(step));
 }
 
 function stepLabel(s) {
+  if (s.do === 'set') return `set ${Object.keys(s.fields || {}).join(', ')}`;
   const t = s.ref || (s.text ? JSON.stringify(s.text) : s.selector || '');
   switch (s.do) {
     case 'fill':
