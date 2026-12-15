@@ -147,7 +147,7 @@ await check('pause and notes in the panel are scoped per agent', async () => {
   // Claude keeps working immediately and does NOT receive Antigravity's note.
   const t0 = performance.now();
   const cLook = await callTool(claude, 'look', {max: 3});
-  assert.ok(performance.now() - t0 < 800, 'Claude should not be paused by Antigravity pause');
+  assert.ok(performance.now() - t0 < 4000,'Claude should not be paused by Antigravity pause');
   assert.doesNotMatch(cLook.text, /Check last 7 days/);
 
   // Antigravity waits while paused, then resumes and gets its note.

@@ -1186,7 +1186,10 @@
     try {
       ok = value === '' ? document.execCommand('delete') || currentText(el) === '' : document.execCommand('insertText', false, value);
     } catch {}
-    if (!ok || norm(currentText(el)) !== norm(value)) {
+    // Editors like WhatsApp Web (Lexical) update their DOM after the event, so
+    // right after a successful insertText the text can still look old. Do not
+    // type it a second time with the fallback in that case.
+    if (!ok || (!(editable && ok) && norm(currentText(el)) !== norm(value))) {
       if (editable) {
         el.textContent = value;
         el.dispatchEvent(new InputEvent('input', {bubbles: true, composed: true, inputType: 'insertText', data: value}));
