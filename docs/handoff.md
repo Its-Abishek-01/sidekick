@@ -189,6 +189,40 @@ for the extension's service worker console (brave://extensions > Inspect) and
 the bridge log]. Test target: ad-set
 editor (Budget & schedule, Conversion location) and ad editor (Ad creative).
 
+## Real-page test: Meta ad-set editor (next step, v0.1.19)
+
+Everything since v0.1.8 was tested on fixture pages only. Run this once on the
+real site and fix what breaks. Read `meta-ads-new-ad-build` and `meta-ads-quirks`
+in memory first (Meta rules: browser only, user presses Publish, no spending).
+
+Before you start (the user does this): reload the extension in Edge so the panel
+shows v0.1.19, open the WhatsApp ad draft in the ad-set editor, press Resume. Start
+a NEW Claude Code session (old bridges lack `set`, form view, `workflow`).
+
+Steps:
+1. `status`, `browsers use Edge`, `tabs share_active` (only if the user's tab is not
+   in the Claude group yet). Never guess the browser when two are connected.
+2. `look form:true`. Check: sections found (Conversion location, Budget & schedule,
+   Audience, Placements), unlabeled controls named sensibly, lazy sections
+   loaded (hidden tab handling: the reply says if the tab was shown), reply size.
+3. Dry run of `set` on harmless fields only: Daily budget (the user's standard is
+   Rs 120/day for 3 days, see `meta-ads-funds-budget` memory), start and end date,
+   end time. Read back what the reply says was saved, plus any validation errors.
+   Note which widgets fail: calendar popups (only typed dates are handled),
+   segmented time, combobox search.
+4. If a field is not found: look at the "Similar:" list, fix with `workflow patch`
+   or a better label; record what Meta really calls it.
+5. `workflow save name:"meta-adset-budget" site:"facebook.com" fromLast:N`, run it
+   once more on a fresh reload, check that the second run uses learned locators
+   (`memory` > `stats`, `(took Ns)` notes) and is clearly faster.
+6. Put ask-first items in the playbook (`ask`) for anything that spends money,
+   changes the audience, or publishes. Never run Publish, Boost or payment steps.
+7. Write results to `docs/progress.md` (log 26) and fix what broke in code, with
+   tests on the fixture (`test/fixture/adset.html`). Commit only when the user asks.
+
+Pass criteria: budget and schedule set in one `act`, errors read back, second run
+needs no `look`, no step takes more than a few seconds, nothing spent or published.
+
 ## Roadmap after that
 
 1. Make the daily Ads Manager report a saved one-command workflow.
