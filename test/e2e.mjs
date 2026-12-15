@@ -536,6 +536,57 @@ await check('playbook: sections, ask-first steps are skipped and listed, then in
   await tool('workflow', {action: 'delete', name: 'e2e-playbook'}, 'delete playbook');
 });
 
+await check('self-correcting playbook: label healing, failure report, patch, history and restore', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open v1');
+  await tool('look', {form: true}, 'prime');
+  const steps = [
+    {do: 'set', fields: {Headline: 'Drift test'}, section: 'Creative'},
+    {do: 'set', fields: {'Daily budget': '400', 'End date': '2026-12-30'}, section: 'Budget'},
+  ];
+  await tool('workflow', {action: 'save', name: 'e2e-drift', site: '127.0.0.1', steps}, 'save drift playbook');
+  const ok = await tool('workflow', {action: 'run', name: 'e2e-drift'}, 'run on v1');
+  assert.ok(!ok.isError, ok.text);
+  assert.match(ok.text, /v1: ran 2 of 2 steps/);
+
+  // The site renames "Daily budget" (close) and "End date" (not close).
+  await tool('open', {url: `${BASE}/adset.html?v=2`}, 'open v2');
+  await tool('look', {form: true}, 'prime v2');
+  const r = await tool('workflow', {action: 'run', name: 'e2e-drift'}, 'run on v2');
+  assert.ok(r.isError, r.text);
+  assert.match(r.text, /FAILED at playbook step 2 \(Budget\)/);
+  assert.match(r.text, /workflow patch name:"e2e-drift" step:2/);
+  assert.match(r.text, /✓ Daily budget \(matched "Daily budget \(INR\)"\)/);
+  assert.match(r.text, /Label changes handled automatically.*"Daily budget" -> "Daily budget \(INR\)"/);
+  assert.match(r.text, /✗ End date: No field matches/);
+  const shown = await tool('workflow', {action: 'show', name: 'e2e-drift'}, 'show with alias');
+  assert.match(shown.text, /v2/);
+  assert.match(shown.text, /aliases.*"Daily budget" -> "Daily budget \(INR\)"/);
+
+  // Repair once; the next run is clean and exact.
+  const patch = await tool('workflow', {action: 'patch', name: 'e2e-drift', step: 2, rename: {'End date': 'Finish date'}}, 'patch');
+  assert.ok(!patch.isError, patch.text);
+  assert.match(patch.text, /is now v3/);
+  const again = await tool('workflow', {action: 'run', name: 'e2e-drift'}, 'run after patch');
+  assert.ok(!again.isError, again.text);
+  assert.doesNotMatch(again.text, /matched/, 'aliases make the labels exact');
+  assert.match(again.text, /✓ Finish date = "12\/30\/2026"/);
+
+  // Guards and history.
+  const noAsk = await tool('workflow', {action: 'patch', name: 'e2e-drift', step: 1, change: {ask: 'new gate'}}, 'patch ask without approval');
+  assert.ok(noAsk.isError && /approve:true/.test(noAsk.text));
+  const risky = await tool('workflow', {action: 'patch', name: 'e2e-drift', add: {do: 'click', text: 'Publish now'}}, 'add risky without approval');
+  assert.ok(risky.isError && /approve:true/.test(risky.text));
+  const hist = await tool('workflow', {action: 'history', name: 'e2e-drift'}, 'history');
+  assert.match(hist.text, /current v\d+; restorable: v\d+/);
+  assert.match(hist.text, /auto alias/);
+  const back = await tool('workflow', {action: 'restore', name: 'e2e-drift', version: 1}, 'restore v1');
+  assert.ok(!back.isError, back.text);
+  const sh2 = await tool('workflow', {action: 'show', name: 'e2e-drift'}, 'show after restore');
+  assert.match(sh2.text, /End date/);
+  assert.ok(fs.existsSync(path.join(home, 'memory', 'playbooks', '.history')), 'old versions are kept');
+  await tool('workflow', {action: 'delete', name: 'e2e-drift'}, 'delete');
+});
+
 await check('steps: "key" works as "press", "type" as "fill"', async () => {
   await tool('open', {url: `${BASE}/adset.html`}, 'open for aliases');
   await tool('look', {form: true}, 'prime lazy sections');

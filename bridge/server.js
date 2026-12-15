@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.15';
+const VERSION = '0.1.16';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -1193,12 +1193,103 @@ const stepText = x => {
 function groupBySection(steps) {
   const groups = [];
   for (const st of steps) {
-    const name = st.section || '';
+    const name = st.section ?? st.__s ?? '';
     const last = groups[groups.length - 1];
     if (last && last.name === name) last.steps.push(st);
     else groups.push({name, steps: [st]});
   }
   return groups;
+}
+
+// ---- playbook files: versions, history, patches, aliases --------------------
+const WF_HIST = path.join(WF_DIR, '.history');
+const WF_KEEP = 5;
+
+function readPlaybook(n) {
+  if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}". Use list.`);
+  return JSON.parse(fs.readFileSync(wfFile(n), 'utf8'));
+}
+
+// Every write bumps the version, appends to a short change log, keeps the old
+// version in playbooks/.history (last 5) and replaces the file atomically.
+function writePlaybook(w, change) {
+  const file = wfFile(w.name);
+  let prev = null;
+  try {
+    prev = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {}
+  w.version = (prev?.version || 0) + 1;
+  w.log = [...(prev?.log || []), {v: w.version, t: new Date().toISOString().slice(0, 10), change}].slice(-20);
+  fs.mkdirSync(WF_DIR, {recursive: true});
+  if (prev) {
+    fs.mkdirSync(WF_HIST, {recursive: true});
+    fs.writeFileSync(path.join(WF_HIST, `${w.name}.v${prev.version || 0}.json`), JSON.stringify(prev, null, 2));
+    const olds = fs
+      .readdirSync(WF_HIST)
+      .filter(f => f.startsWith(`${w.name}.v`))
+      .map(f => ({f, v: Number(f.match(/\.v(\d+)\.json$/)?.[1] || 0)}))
+      .sort((a, b) => b.v - a.v)
+      .slice(WF_KEEP);
+    for (const o of olds) fs.unlinkSync(path.join(WF_HIST, o.f));
+  }
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(w, null, 2));
+  fs.renameSync(tmp, file);
+  return w;
+}
+
+function applyAliases(steps, aliases = {}) {
+  if (!Object.keys(aliases).length) return steps;
+  return steps.map(st => (st.do === 'set' && st.fields ? {...st, fields: Object.fromEntries(Object.entries(st.fields).map(([k, v]) => [aliases[k] || k, v]))} : st));
+}
+
+// A small, reviewable edit of one step. Never changes ask-first items or adds a
+// risky click unless the user approved it.
+function patchPlaybook(w, {step, change, rename, dropFields, remove, add}, approve) {
+  const steps = w.steps;
+  const check = x => {
+    const r = StepShape.safeParse(normalizeStep(x));
+    if (!r.success) throw new Error(`Invalid step: ${r.error.issues[0]?.path.join('.') || ''} ${r.error.issues[0]?.message}`);
+    const bad = secretLike(JSON.stringify(r.data));
+    if (bad) throw new Error(`Not saved: the step looks like it holds ${bad}. Use a {{param}} for it.`);
+    return r.data;
+  };
+  if (add) {
+    const st = check(add);
+    if (riskySteps([st]).length && !approve) throw new Error('That step clicks something risky (submit, pay, delete, publish...). Ask the user, then patch again with approve:true.');
+    const idx = Math.max(0, Math.min(steps.length, Number(step ?? steps.length)));
+    steps.splice(idx, 0, st);
+    return `added as step ${idx + 1}: ${stepText(st)}`;
+  }
+  const i = Number(step) - 1;
+  if (!(i >= 0 && i < steps.length)) throw new Error(`step must be 1-${steps.length}.`);
+  const old = steps[i];
+  if (remove) {
+    if ((old.ask || riskySteps([old]).length) && !approve) throw new Error('That step is ask-first or a risky click. Ask the user, then patch again with approve:true.');
+    steps.splice(i, 1);
+    return `removed step ${step}: ${stepText(old)}`;
+  }
+  let next = {...old};
+  if (rename) {
+    if (old.do === 'set' && old.fields) {
+      let used = 0;
+      next.fields = Object.fromEntries(Object.entries(old.fields).map(([k, v]) => [rename[k] !== undefined ? (used++, rename[k]) : k, v]));
+      if (!used) throw new Error(`Step ${step} has no field called ${Object.keys(rename).map(k => `"${k}"`).join(' or ')}.`);
+    } else if (old.text && rename[old.text] !== undefined) next.text = rename[old.text];
+    else throw new Error(`Nothing to rename in step ${step}.`);
+  }
+  if (change) {
+    const {fields, ...rest} = change;
+    Object.assign(next, rest);
+    if (fields) next.fields = {...(next.fields || {}), ...fields};
+  }
+  for (const k of dropFields || []) if (next.fields) delete next.fields[k];
+  if (next.do === 'set' && next.fields && !Object.keys(next.fields).length) throw new Error('That would leave the step with no fields; use remove:true instead.');
+  next = check(next);
+  if ((next.ask || '') !== (old.ask || '') && !approve) throw new Error('This changes an ask-first item. Ask the user, then patch again with approve:true.');
+  if (riskySteps([next]).length && !riskySteps([old]).length && !approve) throw new Error('That makes the step a risky click. Ask the user, then patch again with approve:true.');
+  steps[i] = next;
+  return `step ${step}: ${stepText(old)}  ->  ${stepText(next)}`;
 }
 
 async function runUndo() {
@@ -1223,23 +1314,32 @@ server.registerTool(
     description:
       'Saved routines and undo. save: store act steps that worked as a named routine (steps, or fromLast: N recent act batches); use {{name}} in values that change. ' +
       'run: replay a routine as ONE call (args fills {{name}}); routines with submit/pay/delete/publish-type clicks need approve:true. list, delete. ' +
+      'patch: fix one step of a routine after the site changed (rename a field label, change values, remove or add a step); every change is versioned (history, restore). ' +
       'A routine is a per-site playbook: steps by label and value, grouped with "section", optional or risky items marked "ask" (skipped on run and listed until the user agrees; then run with include). show prints one. ' +
       'undo: reverse the last act batch where possible (restores typed values, checkboxes, back after goto); clicks and key presses cannot be undone and are listed.',
     inputSchema: {
-      action: z.enum(['list', 'show', 'save', 'run', 'delete', 'undo']),
+      action: z.enum(['list', 'show', 'save', 'patch', 'history', 'restore', 'run', 'delete', 'undo']),
       name: z.string().optional().describe('Routine name, e.g. "meta-daily-spend".'),
       description: z.string().optional().describe('save: one line about what it does and where it starts.'),
       steps: z.array(Step).optional().describe('save: the steps (same as act).'),
       fromLast: z.number().optional().describe('save: take the steps of the last N act batches in this session.'),
       args: z.record(z.union([z.string(), z.number(), z.boolean()])).optional().describe('run: values for {{name}} placeholders.'),
       approve: z.boolean().optional().describe('run: the user approved the risky clicks in this routine.'),
+      step: z.number().optional().describe('patch: step number as shown by show (add: insert before this number; default end).'),
+      change: StepShape.partial().optional().describe('patch: fields of the step to change (fields: merged per label).'),
+      rename: z.record(z.string()).optional().describe('patch: {"old label": "new label"} for the field labels or the text of the step.'),
+      dropFields: z.array(z.string()).optional().describe('patch: field labels to remove from a set step.'),
+      remove: z.boolean().optional().describe('patch: delete the step.'),
+      add: Step.optional().describe('patch: a new step to insert.'),
+      append: z.boolean().optional().describe('save: add the steps to the end of an existing routine instead of replacing it.'),
+      version: z.number().optional().describe('restore: version number from history.'),
       site: z.string().optional().describe('save: host this routine is for (default: the page just used); list: only routines for this host.'),
       sections: z.array(z.string()).optional().describe('run: only these groups (default all).'),
       include: z.union([z.literal('all'), z.array(z.string())]).optional().describe('run: run steps marked ask for these reasons (text match) or "all" - only after the user said yes. Others are skipped and listed.'),
       browser: z.string().optional(),
     },
   },
-  async ({action, name, description, steps, fromLast, args, approve, browser, site, sections, include}) => {
+  async ({action, name, description, steps, fromLast, args, approve, browser, site, sections, include, step, change, rename, dropFields, remove, add, append, version}) => {
     try {
       if (action === 'undo') {
         await pickConn(browser);
@@ -1255,7 +1355,7 @@ server.registerTool(
             .map(w => {
               const ph = placeholders(w.steps);
               const asks = w.steps.filter(x => x.ask).length;
-              return `${w.name}${w.site ? ` [${w.site}]` : ''} - ${w.description || ''} (${w.steps.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}${asks ? `; ${asks} ask-first` : ''})`;
+              return `${w.name}${w.site ? ` [${w.site}]` : ''} v${w.version || 1} - ${w.description || ''} (${w.steps.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}${asks ? `; ${asks} ask-first` : ''})`;
             })
             .join('\n'),
         });
@@ -1263,16 +1363,35 @@ server.registerTool(
       const n = memName(name);
       if (!n) throw new Error(`${action} needs "name".`);
       if (action === 'show') {
-        if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}". Use list.`);
-        const w = JSON.parse(fs.readFileSync(wfFile(n), 'utf8'));
+        const w = readPlaybook(n);
         const ph = placeholders(w.steps);
-        const out = [`${w.name}${w.site ? ` [${w.site}]` : ''}: ${w.description || ''}${ph.length ? `\nargs: ${ph.join(', ')}` : ''}`];
+        const al = Object.entries(w.aliases || {});
+        const out = [`${w.name}${w.site ? ` [${w.site}]` : ''} v${w.version || 1}: ${w.description || ''}${ph.length ? `\nargs: ${ph.join(', ')}` : ''}${al.length ? `\naliases (auto-learned label changes): ${al.map(([a, b]) => `"${a}" -> "${b}"`).join('; ')}` : ''}`];
         let i = 0;
         for (const g of groupBySection(w.steps)) {
           out.push(g.name ? `## ${g.name}` : '##');
           for (const x of g.steps) out.push(`${++i}. ${stepText(x)}`);
         }
         return toContent({text: out.join('\n')});
+      }
+      if (action === 'patch') {
+        const w = readPlaybook(n);
+        const what = patchPlaybook(w, {step, change, rename, dropFields, remove, add}, approve);
+        writePlaybook(w, `patch ${what}`.slice(0, 200));
+        return toContent({text: `Routine "${n}" is now v${w.version}.\n${what}\n(workflow restore name:"${n}" version:${w.version - 1} undoes this.)`});
+      }
+      if (action === 'history') {
+        const w = readPlaybook(n);
+        const vers = fs.existsSync(WF_HIST) ? fs.readdirSync(WF_HIST).filter(f => f.startsWith(`${n}.v`)).map(f => Number(f.match(/\.v(\d+)\.json$/)?.[1])).sort((a, b) => b - a) : [];
+        return toContent({text: `${n}: current v${w.version || 1}; restorable: ${vers.map(v => `v${v}`).join(', ') || 'none'}\n${(w.log || []).slice(-10).map(l => `v${l.v} ${l.t} ${l.change}`).join('\n')}`});
+      }
+      if (action === 'restore') {
+        const w = readPlaybook(n);
+        const f = path.join(WF_HIST, `${n}.v${version}.json`);
+        if (!version || !fs.existsSync(f)) throw new Error(`No saved version ${version ?? ''} of "${n}". Use history.`);
+        const old = JSON.parse(fs.readFileSync(f, 'utf8'));
+        writePlaybook({...old, log: w.log}, `restored v${version}`);
+        return toContent({text: `Routine "${n}" restored to the content of v${version} (saved as a new version).`});
       }
       if (action === 'delete') {
         if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}".`);
@@ -1286,8 +1405,16 @@ server.registerTool(
         list = list.map(({files, ...x}) => x);
         const bad = secretLike(JSON.stringify(list));
         if (bad) throw new Error(`Not saved: the steps look like they hold ${bad}. Use a {{param}} for it.`);
-        const w = {name: n, description: description || '', site: site || lastWhere?.host || '', saved: new Date().toISOString(), steps: list};
-        fs.writeFileSync(wfFile(n), JSON.stringify(w, null, 2));
+        let w;
+        if (append && fs.existsSync(wfFile(n))) {
+          w = readPlaybook(n);
+          w.steps = [...w.steps, ...list];
+          writePlaybook(w, `appended ${list.length} step${list.length > 1 ? 's' : ''}`);
+          list = w.steps;
+        } else {
+          w = {name: n, description: description || '', site: site || lastWhere?.host || '', steps: list, ...(fs.existsSync(wfFile(n)) ? {aliases: readPlaybook(n).aliases} : {})};
+          writePlaybook(w, `saved ${list.length} steps`);
+        }
         const risky = riskySteps(list);
         const ph = placeholders(list);
         return toContent({
@@ -1298,9 +1425,8 @@ server.registerTool(
         });
       }
       // run
-      if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}". Use list.`);
-      const w = JSON.parse(fs.readFileSync(wfFile(n), 'utf8'));
-      const all = substitute(w.steps, args);
+      const w = readPlaybook(n);
+      const all = substitute(applyAliases(w.steps, w.aliases), args).map((x, i) => ({...x, __n: i + 1}));
       const wantsAsk = x => include === 'all' || (Array.isArray(include) && include.some(k => x.ask.toLowerCase().includes(k.toLowerCase())));
       const skipped = all.filter(x => x.ask && !wantsAsk(x));
       const list = all.filter(x => !x.ask || wantsAsk(x)).filter(x => !sections || sections.some(k => (x.section || '').toLowerCase() === k.toLowerCase()));
@@ -1310,16 +1436,50 @@ server.registerTool(
       }
       const groups = groupBySection(list.map(({ask, section, ...x}) => ({...x, __s: section || '', __a: ask})));
       const out = [];
+      const healed = [];
       let last = null;
       let ran = 0;
+      let failNote = '';
       for (const g of groups) {
-        const gs = g.steps.map(({__s, __a, ...x}) => x);
+        const gs = g.steps.map(({__s, __a, __n, ...x}) => x);
         last = await call('act', await prepareSteps({steps: gs}), actTimeout(gs), {browser});
         ran += gs.length;
+        healed.push(...(last.healed || []));
         out.push(`${groups.length > 1 || g.steps[0].__s ? `## ${g.steps[0].__s || 'steps'}\n` : ''}${last.text}`);
-        if (last.isError) break;
+        if (last.isError) {
+          const k = Number(String(last.text).match(/^✗ (\d+)\./m)?.[1] || 0);
+          const stepNo = k ? g.steps[k - 1]?.__n : null;
+          failNote = stepNo
+            ? `FAILED at playbook step ${stepNo}${g.steps[0].__s ? ` (${g.steps[0].__s})` : ''}: ${stepText(w.steps[stepNo - 1])}\nThe steps after it did not run. Read the page now (look with form:true), then repair it for good with workflow patch name:"${n}" step:${stepNo} rename:{"old label":"new label"} (or change / remove / add), and run again.`
+            : 'FAILED: a step could not run. Read the page (look with form:true), then fix the routine with workflow patch.';
+          break;
+        }
       }
-      let text = `Routine "${n}": ran ${ran} of ${all.length} steps${last?.isError ? ' (stopped at a failure)' : ''}.`;
+      // Label changes the page accepted on its own are remembered, so the next run is exact.
+      let healNote = '';
+      if (healed.length) {
+        const fresh = readPlaybook(n);
+        const aliases = {...(fresh.aliases || {})};
+        const done = [];
+        for (const h of healed) {
+          const orig = Object.keys(aliases).find(k => aliases[k] === h.label) || h.label;
+          const prefix = String(h.label).split(/\s*[›>]\s*/).slice(0, -1).join(' > ');
+          const to = prefix ? `${prefix} > ${h.used}` : h.used;
+          if (aliases[orig] !== to) {
+            aliases[orig] = to;
+            done.push(`"${orig}" -> "${to}"`);
+          }
+        }
+        if (done.length) {
+          fresh.aliases = aliases;
+          writePlaybook(fresh, `auto alias: ${done.join('; ')}`.slice(0, 200));
+          healNote = `Label changes handled automatically (saved as aliases in the routine): ${done.join('; ')}.`;
+        }
+      }
+      const warn = (out.join('\n').match(/⚠/g) || []).length;
+      let text = `Routine "${n}" v${w.version || 1}: ran ${ran} of ${all.length} steps${last?.isError ? ' (stopped at a failure)' : ''}${warn ? `, ${warn} validation warning${warn > 1 ? 's' : ''}` : ''}.`;
+      if (failNote) text += `\n${failNote}`;
+      if (healNote) text += `\n${healNote}`;
       if (skipped.length) text += `\nSkipped, ask the user first:\n${skipped.map(x => `- ${x.ask}  [${stepText({...x, ask: ''})}]`).join('\n')}\nTo run them after a yes: include:["<reason text>"] or "all".`;
       return toContent({...(last || {}), text: `${text}\n${out.join('\n')}`.trim(), isError: Boolean(last?.isError)});
     } catch (err) {

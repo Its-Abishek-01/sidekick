@@ -136,6 +136,29 @@ the browser's "debugging this browser" bar may flash; asking for only the
   sleeping extension worker), the question is kept for 45 s and the answer is
   delivered when the browser reconnects.
 
+## Self-correcting playbooks
+
+A playbook is meant to keep working when a site changes a little:
+
+- **Selectors** heal themselves (see Learned locators).
+- **Renamed fields** in a `set` step are followed automatically when exactly one
+  field is a close match (same words, a unit or "(INR)" added, a shorter or
+  longer label). The reply says `✓ Daily budget (matched "Daily budget (INR)")`,
+  and the bridge saves the change as an alias in the playbook, so the next run
+  is exact. If several fields look alike it never guesses: it lists them.
+  Buttons and risky clicks are never matched loosely.
+- **Bigger changes** stop the run with a short report: `FAILED at playbook step 4
+  (Budget): set ...`, the steps after it did not run, plus the page's own
+  "similar" suggestions. Read the page with `look form:true`, fix the step with
+  `workflow patch name step rename:{"old":"new"}` (or `change`, `dropFields`,
+  `remove`, `add`), and run again.
+- **Every write is versioned.** `workflow history` lists versions and the change
+  log; `workflow restore name version` brings one back (as a new version); the
+  last 5 versions are kept in `playbooks/.history/`. `save` with `append:true`
+  adds steps to an existing routine.
+- **Guards:** a patch cannot change an `ask` item or turn a step into a risky
+  click without `approve:true`, and the secret check still applies.
+
 ## Learned locators
 
 When a step finds a control by its text or label (`click`, `check`, `set` ...),

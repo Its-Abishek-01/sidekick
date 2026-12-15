@@ -1349,12 +1349,28 @@
   // Labels may carry a section: "Budget & schedule > Daily budget".
   const NOT_FIELD = new Set(['link', 'tab', 'menuitem', 'option', 'treeitem', 'table']);
 
+  // How alike two labels are (word overlap), used to follow a renamed field.
+  const STOP_WORDS = new Set(['the', 'of', 'an', 'and', 'for', 'to', 'in', 'on', 'your']);
+  const wordsOf = s => norm(s).replace(/\(.*?\)/g, ' ').split(/[^a-z0-9]+/).filter(w => w.length > 1 && !STOP_WORDS.has(w));
+  function similarity(a, b) {
+    const A = new Set(wordsOf(a));
+    const B = new Set(wordsOf(b));
+    if (!A.size || !B.size) return 0;
+    let both = 0;
+    for (const w of A) if (B.has(w)) both++;
+    const jac = both / (A.size + B.size - both);
+    if (both < 2 && jac < 0.75) return 0;
+    return Math.max(jac, both === Math.min(A.size, B.size) ? 0.7 : 0);
+  }
+
   function findField(label, hint, cache) {
     if (hint) {
-      const e = viaHint(hint, String(label).split(/\s*[›>]\s*/).pop(), '');
+      const last = String(label).split(/\s*[›>]\s*/).pop();
+      const e = viaHint(hint, last, '');
       if (e) {
         hintUsed = true;
-        return {hit: {it: {el: e, name: nameOf(e, kindOf(e)), line: `e0 ${kindOf(e)}`}, kind: kindOf(e), section: ''}};
+        const nm = nameOf(e, kindOf(e));
+        return {hit: {s: norm(nm) === norm(last) ? 100 : 60, it: {el: e, name: nm, line: `e0 ${kindOf(e)}`}, kind: kindOf(e), section: ''}};
       }
     }
     const parts = String(label).split(/\s*[›>]\s*/).filter(Boolean);
@@ -1378,6 +1394,11 @@
       if (name === want) s = 100;
       else if (name.startsWith(want)) s = 60;
       else if (want.length > 2 && name.includes(want)) s = 40;
+      else if (name.length > 2 && want.includes(name)) s = 35;
+      else {
+        const sm = similarity(name, want);
+        if (sm >= 0.6) s = Math.round(20 + sm * 10);
+      }
       if (s && it.el.isConnected) hits.push({s, it, kind, section});
     }
     // Labeled groups of segments (hour / minute / AM-PM, day / month / year).
@@ -1398,6 +1419,10 @@
     if (!hits.length) return {error: `No field matches ${q(label)}.${suggest(want)}`};
     const top = Math.max(...hits.map(h => h.s));
     const best = hits.filter(h => h.s === top);
+    if (top < 100 && best.length > 1) {
+      // No exact match and several look alike: never guess which field to fill.
+      return {error: `No field is called ${q(label)}. Close matches: ${best.map(h => q(h.it.name || nameOf(h.it.el, h.kind))).join(', ')}. Use one of these labels.`};
+    }
     const secs = [...new Set(best.map(h => h.section))];
     if (secs.length > 1 && !sec) {
       return {error: `${q(label)} is ambiguous (in: ${secs.map(q).join(', ')}). Use "Section > ${label}".`};
@@ -1530,7 +1555,8 @@
       try {
         const {prev} = await setOne(hit, value);
         const ref = refOf(hit.it.el);
-        results.push({label, ok: true, ref, kind: hit.kind});
+        const used = hit.it.name || nameOf(hit.it.el, hit.kind);
+        results.push({label, ok: true, ref, kind: hit.kind, ...(hit.s < 100 ? {healed: true, used} : {})});
         const sel = locatorFor(hit.it.el);
         if (sel && sel !== hints?.[label]) learn.push({label, sel});
         if (prev !== undefined && String(prev) !== String(value)) undoSteps.push({do: 'fill', ref, value: prev});

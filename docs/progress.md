@@ -315,3 +315,15 @@ unusual custom widgets, iframes).
   for the current page pattern) to `act`, the extension returns `learned`
   entries instead of using chrome.storage, so all browsers share them. Notes
   hint fix: a site is only marked as "hinted" once something exists for it.
+- **2026-12-15 (22)** - Self-correcting playbooks, steps 1-2 of the plan (v0.1.16).
+  Playbook files carry `version`, `log` (last 20 changes), `aliases`; every write
+  goes through `writePlaybook` (atomic rename, previous version kept in
+  `playbooks/.history`, last 5). New `workflow` actions: `patch` (step, rename,
+  change, dropFields, remove, add; ask-first and risky changes need `approve`),
+  `history`, `restore`; `save append:true`. `set` follows renamed fields (word
+  similarity, unique match only, no loose matching of buttons) and reports them;
+  `workflow run` saves them as aliases and applies aliases next time. A failing
+  run returns the playbook step number, section and how to patch. Found and fixed
+  a bug from (d): sections were never split into separate acts. Fixture
+  `adset.html?v=2` renames labels; 42/42. Still to do: per-playbook run stats and
+  "needs review" flags, the save/repair nudges, dropdown options in locators.

@@ -1035,6 +1035,7 @@ const METHODS = {
     const undo = [];
     const irreversible = [];
     const learned = [];
+    const healed = [];
     let navigated = false;
     let failed = false;
     const opened = s.openedTabs.length;
@@ -1099,8 +1100,10 @@ const METHODS = {
           if (!f.ok) return `    ${f.sensitive ? '🔒' : '✗'} ${f.label}: ${f.err}`;
           const st = byRef.get(f.ref) || {};
           if (st.gone) return `    ✓ ${f.label} (set, but the field re-rendered; check with look)`;
-          return `    ${st.err ? '⚠' : '✓'} ${f.label} = ${JSON.stringify(st.value ?? '')}${st.err ? ` - ${st.err}` : ''}`;
+          const as = f.healed ? ` (matched "${f.used}")` : '';
+          return `    ${st.err ? '⚠' : '✓'} ${f.label}${as} = ${JSON.stringify(st.value ?? '')}${st.err ? ` - ${st.err}` : ''}`;
         });
+        for (const f of r.set) if (f.ok && f.healed) healed.push({label: f.label, used: f.used});
         lines[lineIdx] = `${r.ok ? '✓' : '✗'} ${i + 1}. ${r.msg}:\n${out.join('\n')}`;
       }
       if (n.loads !== loadsBefore) {
@@ -1132,14 +1135,14 @@ const METHODS = {
     }
     if (navigated || look) {
       out += '\n\n' + (await pageView(tab));
-      return {text: out, isError: failed, undo, irreversible, learned};
+      return {text: out, isError: failed, undo, irreversible, learned, healed};
     }
     const d = await callFrame(tab.id, 0, 'diff', [{touched: [...touched]}]).catch(() => null);
     out += `\n\nPage: ${tab.title} - ${tab.url}`;
     if (d) {
       if (d.added.length > 40) {
         out += `\nThe page changed a lot (${d.added.length} new elements):\n` + (await pageView(tab));
-        return {text: out, isError: failed, undo, irreversible, learned};
+        return {text: out, isError: failed, undo, irreversible, learned, healed};
       }
       if (d.dialog) out += `\n${d.dialog}`;
       if (d.added.length) out += `\nNew:\n${d.added.join('\n')}`;
@@ -1148,7 +1151,7 @@ const METHODS = {
       if (d.msgs.length) out += `\nMessages: ${d.msgs.map(m => JSON.stringify(m)).join(' · ')}`;
       if (!d.dialog && !d.added.length && !d.changed.length && !d.gone && !d.msgs.length) out += '\nNo other visible changes.';
     }
-    return {text: out, isError: failed, undo, irreversible, learned};
+    return {text: out, isError: failed, undo, irreversible, learned, healed};
   },
 
   async table({ref, text, selector, columns, filter, maxRows = 500, scroll = true}, s) {

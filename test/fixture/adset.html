@@ -26,6 +26,7 @@
 </div>
 </main>
 <script>
+const V2 = location.search.includes('v=2'); // a later version of the page: labels renamed
 const TEMPLATES = {
   creative: `
     <label for="headline">Headline</label> <input id="headline" type="text"><br>
@@ -42,8 +43,8 @@ const TEMPLATES = {
     <div class="adrow"><div class="box" role="checkbox" aria-checked="false" tabindex="0"></div><span>WhatsApp</span></div>`,
   budget: `
     <label for="btype">Budget type</label> <select id="btype"><option>Daily budget</option><option>Lifetime budget</option></select><br>
-    <label for="amount">Daily budget</label> <input id="amount" type="text" value="" aria-describedby="amtError" aria-invalid="true"><div id="amtError" class="err">Budget must be at least INR 279.66</div>
-    <label for="end">End date</label> <input id="end" type="text" value="" placeholder="mm/dd/yyyy"><br>
+    <label for="amount">${V2 ? 'Daily budget (INR)' : 'Daily budget'}</label> <input id="amount" type="text" value="" aria-describedby="amtError" aria-invalid="true"><div id="amtError" class="err">Budget must be at least INR 279.66</div>
+    <label for="end">${V2 ? 'Finish date' : 'End date'}</label> <input id="end" type="text" value="" placeholder="mm/dd/yyyy"><br>
     <div role="group" aria-label="End time" class="seg">
       <div role="spinbutton" aria-label="hours" tabindex="0" data-seg="h">hh</div>:<div role="spinbutton" aria-label="minutes" tabindex="0" data-seg="m">mm</div>
       <div role="spinbutton" aria-label="AM/PM" tabindex="0" data-seg="p">AM</div>
