@@ -533,6 +533,9 @@ const SAME_MS = 10 * 60_000;
 const SLOW_MS = 6000;
 const NO_SLOW_NOTE = new Set(['ask_user', 'table', 'downloads', 'status']);
 
+let shotCount = 0; // screenshots in a row without another tool in between
+const SCREENSHOT_HINT =
+  '(Sidekick: a screenshot costs far more tokens than text. Try look (form:true for a form), find, or read first; a section that is empty in look usually needs act scroll, then look again. Use screenshots only for layout or visuals.)';
 async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
   const conn = await pickConn(browser);
   const {full, ...sendParams} = params;
@@ -581,6 +584,15 @@ async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
   }
   const nudge = method === 'act' && typeof result.text === 'string' && !result.isError ? nudgeAfterAct(host, sendParams, result) : '';
   if (nudge) result.text += nudge;
+  if (method === 'screenshot' && !result.isError) {
+    // A picture costs far more tokens than text: point back at the text tools
+    // on the first screenshot and then on every third one, so it does not nag.
+    if (shotCount++ % 3 === 0) {
+      result.text = (result.text ? result.text + '\n' : '') + SCREENSHOT_HINT;
+    }
+  } else if (method !== 'ask_user' && method !== 'status') {
+    shotCount = 0;
+  }
   const hint = host ? memoryHint(host) : '';
   if (hint && typeof result.text === 'string') result.text += hint;
   if (ms > SLOW_MS && !NO_SLOW_NOTE.has(method) && typeof result.text === 'string') result.text += `\n(took ${(ms / 1000).toFixed(1)}s)`;

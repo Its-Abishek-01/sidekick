@@ -408,3 +408,11 @@ unusual custom widgets, iframes).
   could not reproduce (4/4 passes, plus full `npm test`). Most likely cause is the 800 ms limit
   on "Claude is not paused by Antigravity's pause" under load; raised to 4 s (a truly paused
   agent blocks indefinitely, so the check still works). Cause unconfirmed; watch for repeats.
+
+- **2026-12-15 (32)** - Screenshot nudge (bridge only, needs a new AI session). A `screenshot`
+  reply now ends with a one-line hint to try `look` (`form:true`), `find` or `read` first and
+  `act scroll` + `look` for sections that look empty; shown on the first screenshot after any
+  other tool and then on every 3rd in a row (counter `shotCount` in `call()`). e2e check
+  `screenshot` covers it (hint on 1st and 4th of four; the test waits 700 ms between shots
+  because Chrome allows about 2 captures a second). `npm test` passed 3 of 4 full runs; the
+  one failure was the `recorder` check (30 s wait timeout), not seen again: a possible new flake.

@@ -242,6 +242,15 @@ await check('screenshot', async () => {
   const r = await tool('screenshot', {}, 'screenshot');
   const img = r.content.find(c => c.type === 'image');
   assert.ok(img && img.data.length > 1000);
+  // The reply nudges toward text tools: on the first screenshot, not the 2nd/3rd in a row, again on the 4th.
+  const hint = /costs far more tokens than text/;
+  const texts = [r.content.filter(c => c.type === 'text').map(c => c.text).join('')];
+  for (let i = 0; i < 3; i++) {
+    await new Promise(res => setTimeout(res, 700)); // Chrome allows about 2 captures a second
+    const n = await tool('screenshot', {}, 'screenshot hint ' + i);
+    texts.push(n.content.filter(c => c.type === 'text').map(c => c.text).join(''));
+  }
+  assert.deepEqual(texts.map(t => hint.test(t)), [true, false, false, true], 'hint on 1st and 4th screenshot in a row: ' + JSON.stringify(texts.map(t => t.slice(-60))));
 });
 
 await check('side panel note reaches Claude on the next call', async () => {
