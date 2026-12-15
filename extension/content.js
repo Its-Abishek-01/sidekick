@@ -944,11 +944,12 @@
     return collect({scope: 'all', headings: false}).items;
   }
 
-  function findByText(text, role) {
+  function findByText(text, role, within) {
     const want = norm(text);
     const modal = topModal();
     let best = null;
     let bestScore = 0;
+    const cands = [];
     for (const it of allItems()) {
       if (role && !it.line.split(' ')[1].startsWith(role)) continue;
       const el = it.el;
@@ -964,8 +965,10 @@
       if (modal && modal.contains(el)) s += 25;
       if (!(el.disabled || el.getAttribute('aria-disabled') === 'true')) s += 5;
       if (['button', 'link', 'tab', 'menuitem', 'option'].includes(kind)) s += 2;
+      if (within) cands.push({el, s});
       if (s > bestScore) (best = el), (bestScore = s);
     }
+    if (within) return inRow(cands, within);
     if (best) return best;
     // Fallback: any visible element whose own text matches; climb to something clickable.
     const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -977,6 +980,28 @@
       return p.closest('a,button,label,[role],[tabindex],[onclick]') || p;
     }
     return null;
+  }
+
+  // within: pick the match that sits in the row/block headed by this text (for pages
+  // that repeat one label, e.g. many identical "Edit" buttons, one per row). The row is
+  // the nearest ancestor whose text contains `within` and holds exactly one match.
+  function inRow(cands, within) {
+    const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    const w = norm(within);
+    let pick = null;
+    let pickKey = null;
+    for (const c of cands) {
+      let row = c.el.parentElement;
+      for (let d = 1; row && d <= 10; d++, row = row.parentElement) {
+        const t = norm(row.textContent || '');
+        if (!t.includes(w)) continue;
+        if (cands.filter(o => row.contains(o.el)).length !== 1) break;
+        const key = [t.startsWith(w) ? 0 : 1, d, -c.s];
+        if (!pickKey || cmp(key, pickKey) < 0) (pick = c.el), (pickKey = key);
+        break;
+      }
+    }
+    return pick;
   }
 
   function suggest(text) {
@@ -1053,12 +1078,12 @@
       el = safeQuery(s.selector);
       if (!el) throw new Error(`No element matches selector ${q(s.selector)}.`);
     } else if (s.text) {
-      el = viaHint(s.hint, s.text, s.role);
+      el = s.within ? null : viaHint(s.hint, s.text, s.role);
       if (el) hintUsed = true;
       else {
-        el = findByText(s.text, s.role);
-        if (!el) throw new Error(`No element with text ${q(s.text)}${s.role ? ` and role ${s.role}` : ''}.${suggest(s.text)}`);
-        const sel = locatorFor(el);
+        el = findByText(s.text, s.role, s.within);
+        if (!el) throw new Error(`No element with text ${q(s.text)}${s.role ? ` and role ${s.role}` : ''}${s.within ? ` in the row ${q(s.within)}` : ''}.${suggest(s.text)}`);
+        const sel = s.within ? null : locatorFor(el);
         if (sel) learnNote = {text: s.text, role: s.role || '', sel};
       }
     }

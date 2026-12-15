@@ -144,6 +144,8 @@ input (Meta's budget amount is one). Add `typed:["Daily budget"]` to the `set` s
 value with real keyboard input through the debugger, then presses Tab. A debugging bar
 shows while it types. Other fields of the same step are still set in one batch.
 
+**Many identical buttons.** When a page repeats one label (Meta's Review tab has one "Edit" per row), add `within:"Budget"` to a `click` step with `text:"Edit"`. It picks the button in the row headed by that text (a row that starts with it wins; learned locators are not used for these steps).
+
 ## Remembered dropdown options
 
 Options of dropdowns are saved per page in the same `locators/<host>.json` file:

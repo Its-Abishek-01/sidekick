@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Review - Demo Ads Console</title></head>
+<body>
+<main>
+  <h1>Review</h1>
+  <!-- Like Meta's Review tab: one identical, unlabeled-by-row "Edit" button per row. -->
+  <div class="row"><span>Schedule</span><span>Starts tomorrow</span><button onclick="edited('Schedule')">Edit</button></div>
+  <div class="row"><span>Budget</span><span>Daily budget 120.00</span><button onclick="edited('Budget')">Edit</button></div>
+  <div class="row"><span>Budget scheduling</span><span>Off</span><button onclick="edited('Budget scheduling')">Edit</button></div>
+  <div class="row"><span>Audience</span><span>India</span><button onclick="edited('Audience')">Edit</button></div>
+  <p id="status" role="status">none</p>
+</main>
+<script>function edited(n){ document.getElementById('status').textContent = 'edited: ' + n; }</script>
+</body>
+</html>

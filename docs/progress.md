@@ -386,3 +386,13 @@ unusual custom widgets, iframes).
   labels too. Fixture field "Bid cap" accepts only real keystrokes; test added; 44/44.
   Token figures from the trail (tool output only, estimate): first Meta run 82,956
   tokens / 136 calls / 45 screenshots; rerun 41,998 / 126 calls / 2 screenshots.
+
+- **2026-12-15 (30)** - Real-page check of typed `set` (v0.1.23) on Meta's budget field in
+  Edge: it saves. 120 -> 130 -> 120, Review showed each amount. Problem found: after a visit
+  to Review, the Edit tab does not redraw Budget & schedule, so `set` cannot find the field.
+  What worked: Review > the Edit button of the Budget row (18 identical "Edit" buttons).
+  Fix (v0.1.24): new step field `within` (click `text:"Edit"` `within:"Budget"`): the match
+  inside the row headed by that text; a row starting with it wins; no learned locator for
+  such steps. Fixture `review.html` + test; all e2e checks pass. Playbook
+  `meta-adset-budget` v3 = Review tab, Edit within Budget, typed set; dates stay ask-first.
+  Not yet run on the real page (needs extension reload and a new session).

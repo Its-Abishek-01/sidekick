@@ -629,6 +629,16 @@ await check('set typed: a field that ignores scripted input is typed with real k
   assert.equal(await page.evaluate(() => window.__bidSaved), '55', 'real keystrokes reached the page');
 });
 
+await check('within: one of many identical Edit buttons, picked by its row heading', async () => {
+  await tool('open', {url: `${BASE}/review.html`}, 'open review page');
+  const r = await tool('act', {steps: [{do: 'click', text: 'Edit', role: 'button', within: 'Budget'}, {do: 'wait', until: 'edited: Budget'}]}, 'click Edit within Budget');
+  assert.ok(!r.isError, r.text);
+  const q = await tool('act', {steps: [{do: 'click', text: 'Edit', role: 'button', within: 'Audience'}, {do: 'wait', until: 'edited: Audience'}]}, 'click Edit within Audience');
+  assert.ok(!q.isError, q.text);
+  const bad = await tool('act', {steps: [{do: 'click', text: 'Edit', role: 'button', within: 'No such row'}]}, 'within a row that does not exist');
+  assert.match(bad.text, /in the row "No such row"/);
+});
+
 await check('steps: "key" works as "press", "type" as "fill"', async () => {
   await tool('open', {url: `${BASE}/adset.html`}, 'open for aliases');
   await tool('look', {form: true}, 'prime lazy sections');

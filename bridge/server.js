@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.23';
+const VERSION = '0.1.24';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -684,6 +684,7 @@ const target = {
   text: z.string().optional().describe('Or target by visible text / label, e.g. "Next". Exact match preferred.'),
   selector: z.string().optional().describe('Or target by CSS selector.'),
   role: z.string().optional().describe('With text: restrict to a role, e.g. "button", "link", "textbox".'),
+  within: z.string().optional().describe('With text: only the match inside the row/block headed by this text, e.g. text "Edit" within "Budget" when a page has many identical Edit buttons.'),
 };
 
 // Models often write the step name differently ("key" for "press", "type" for
