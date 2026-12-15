@@ -91,6 +91,8 @@ async function check(name, fn) {
 }
 
 await check('side panel shows both agents with distinct pills', async () => {
+  // Agents that did nothing yet are folded under "+N unused"; open it.
+  await panel.evaluate(() => [...document.querySelectorAll('#agents .linkBtn')].find(b => /unused/.test(b.textContent))?.click());
   const pills = await panel.$$eval('#agents .agent-pill', els => els.map(e => e.textContent.trim()));
   assert.equal(pills.length, 2, pills.join(', '));
   assert.ok(pills.some(p => p.includes(`Claude :${PORT_A}`)), pills);

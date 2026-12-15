@@ -50,6 +50,7 @@ $('theme').addEventListener('click', e => {
 });
 
 let showAll = false;
+let showUnused = false;
 const RECENT = 6;
 let say = null; // {text, mood, until}: a short-lived line, such as "Done" or "Got it"
 function sayFor(text, mood, ms) {
@@ -106,8 +107,13 @@ function render(s) {
   $('noagent').hidden = true;
   $('agents').hidden = live.length <= 1;
   if (live.length > 1) {
+    // Agents that never did anything (old sessions left open) are folded away.
+    const used = x => x.ask || x.port === active.port || x.stats?.calls > 0 || (x.activity && !/^(Idle|Paused)/.test(x.activity));
+    const unused = live.filter(x => !used(x));
+    const shownAgents = showUnused ? live : live.filter(used);
+    const pausedN = live.filter(x => x.paused).length;
     $('agents').replaceChildren(
-      ...live.map(x => {
+      ...shownAgents.map(x => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'agent-pill' + (x.port === active.port ? ' active' : '');
@@ -125,9 +131,16 @@ function render(s) {
           badge.textContent = state[0];
           btn.append(badge);
         }
+        btn.title = `${x.agent} on port ${x.port}`;
         btn.addEventListener('click', () => port.postMessage({type: 'select', port: x.port}));
         return btn;
       }),
+      ...(unused.length
+        ? [Object.assign(document.createElement('button'), {type: 'button', className: 'linkBtn inline', textContent: showUnused ? 'Hide unused' : `+${unused.length} unused`, onclick: () => ((showUnused = !showUnused), render(currentState))})]
+        : []),
+      ...(pausedN > 1
+        ? [Object.assign(document.createElement('button'), {type: 'button', className: 'btn small', textContent: 'Resume all', onclick: () => live.filter(x => x.paused).forEach(x => port.postMessage({type: 'pause', port: x.port, paused: false}))})]
+        : []),
     );
   }
 

@@ -73,6 +73,7 @@ header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; bord
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 #pause { flex: none; }
 #pause.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.linkBtn.inline { margin: 0; align-self: center; }
 .linkBtn { align-self: flex-start; margin: 0 14px 6px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; }
 
 form { display: flex; gap: 8px; align-items: flex-end; }
