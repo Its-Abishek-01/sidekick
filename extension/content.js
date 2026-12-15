@@ -995,6 +995,8 @@
   let learnNote = null;
   let hintUsed = false;
   const STABLE_ID = /^[A-Za-z][\w-]{2,40}$/;
+  // Ids made up by a framework on each page load (Meta js_xx, React useId, Radix, MUI, Ember...).
+  const GENERATED_ID = /^(js_|ember|react-|radix|mui-|headlessui|:r|«|uid|__)/i;
   function locatorFor(el) {
     if (!el || el.nodeType !== 1) return null;
     const uniq = sel => {
@@ -1010,7 +1012,7 @@
       const sel = uniq(`[data-testid="${esc(tid)}"],[data-test-id="${esc(tid)}"],[data-test="${esc(tid)}"]`);
       if (sel) return sel;
     }
-    if (el.id && STABLE_ID.test(el.id) && !/\d{4,}|[0-9a-f]{8,}/i.test(el.id)) {
+    if (el.id && STABLE_ID.test(el.id) && !GENERATED_ID.test(el.id) && !/\d{4,}|[0-9a-f]{8,}/i.test(el.id)) {
       const sel = uniq('#' + CSS.escape(el.id));
       if (sel) return sel;
     }

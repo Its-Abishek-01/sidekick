@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.20';
+const VERSION = '0.1.21';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -673,7 +673,9 @@ const server = new McpServer(
       'Sidekick keeps notes about sites it has worked on (steps, answers, quirks, ids) in its memory. ' +
       'Before working on a site such as Play Console, Meta Ads Manager, GitHub or WhatsApp Web, call the memory tool (action "list", then "read"). ' +
       'After finishing something new or learning a quirk, save it with action "save". Never save passwords, codes, card or ID numbers. ' +
-      'For a flow you have done before, check the workflow tool (list for the site) and run a saved routine instead of redoing it step by step.',
+      'For a flow you have done before, check the workflow tool (list for the site) and run a saved routine instead of redoing it step by step. ' +
+      'For a new form page: call look with form:true ONCE (whole page, sections, errors), then fill it with act steps of do:"set" and fields:{"Label":"value"} (many fields per step, read-back and errors come back); avoid screenshots and run_js unless these fail. ' +
+      'When a flow worked, save it with workflow save (use ask for steps that spend money or publish). When something needs the human (login, code, file picker, payment, window to front), say so with ask_user and note it in memory.',
   },
 );
 

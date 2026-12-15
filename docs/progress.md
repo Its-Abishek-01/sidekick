@@ -352,3 +352,14 @@ unusual custom widgets, iframes).
   replaces the old activity line. More > Theme: Auto / Light / Dark, remembered in
   `chrome.storage.local.panelTheme`; dark colours lifted for contrast. Fixed a CSS
   clash where `.ask` styled the "needs you" badge as a card.
+- **2026-12-15 (26)** - First real Meta run (second draft, 12:15-12:24 IST) and what it
+  showed (v0.1.21). The run still used the old style: 62 act, 45 screenshots, 13
+  run_js, 1 look, no `set`, no playbook, no human-steps note (about 83k tokens, 217 s
+  of tool time, 5 failed calls); the draft itself worked and the quirks were saved to
+  memory. Causes: the AI did not know the new tools. Fixes: server instructions now
+  say "look form:true once, then set steps; avoid screenshots/run_js; save with
+  workflow; use ask_user for human steps"; Meta hub note got a "fast path" section.
+  Bug found: a learned locator `#js_yb` (a generated id) was saved; ids made up by
+  frameworks (js_, :r, radix, mui, ember, react-) are now never used. Panel: fold
+  unused agents, Resume all (v0.1.20). Next: rerun the ad-set step with the new
+  instructions and check it uses form:true + set + workflow.
