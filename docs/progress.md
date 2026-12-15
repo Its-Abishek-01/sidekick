@@ -258,3 +258,15 @@ unusual custom widgets, iframes).
   the bridge keeps these in memory only (not on disk) for `undo`. Routines
   live in `~/.sidekick/workflows`, take `{{param}}` values, run as one `act`
   call, and refuse submit/pay/delete/publish-type clicks without `approve:true`.
+- **2026-12-15 (16)** - Ads Manager editor, step (a) (v0.1.10). `look`, `read`
+  and `find` first check `visibilityState`: a hidden tab is made to render with
+  debugger focus emulation (probe showed it flips the page to visible), else
+  brought to the front, and the reply says so. `sweep` scrolls the page's main
+  scroll container step by step (driven from the background script, waiting
+  for the page to react after each scroll) so lazy sections draw; automatic on
+  facebook.com. Unnamed checkboxes/switches/radios take the text after them;
+  unnamed buttons get "(no label) <row text>"; repeated names ("Edit" x18) get
+  "(row: ...)" from their card. Screenshots of background tabs use
+  `Page.captureScreenshot`. New fixture `test/fixture/adset.html` (lazy
+  sections gated on visibility + scroll). 35/35. Next: (b) `form` view,
+  (c) `set` fields by label, (d) locator memory + playbooks, (e) small fixes.

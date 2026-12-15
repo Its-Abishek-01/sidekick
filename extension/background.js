@@ -719,6 +719,73 @@ async function pageView(tab, {scope, max} = {}) {
   return out;
 }
 
+// Make the page ready to be read: a hidden tab renders nothing on sites like
+// Meta Ads, so show it (focus emulation first, bring to front if that is not
+// enough); optionally scroll through the page so lazy sections get drawn.
+const LAZY_HOSTS = /(^|\.)(facebook\.com|business\.facebook\.com|adsmanager\.facebook\.com)$/i;
+async function prepareTab(tab, {sweep} = {}) {
+  let note = '';
+  const v = await callFrame(tab.id, 0, 'vis').catch(() => null);
+  if (v && v.state !== 'visible') {
+    try {
+      const send = await dbg(tab.id);
+      await send('Emulation.setFocusEmulationEnabled', {enabled: true});
+    } catch {}
+    let now = await callFrame(tab.id, 0, 'vis').catch(() => null);
+    if (now?.state === 'visible') {
+      note = '(The tab was in the background; Sidekick made it render without taking focus.)\n';
+    } else {
+      await withWindowActive(tab.windowId, async () => {
+        await chrome.tabs.update(tab.id, {active: true});
+        const end = Date.now() + 1500;
+        while (Date.now() < end) {
+          now = await callFrame(tab.id, 0, 'vis').catch(() => null);
+          if (now?.state === 'visible') break;
+          await sleep(40);
+        }
+      });
+      note = now?.state === 'visible'
+        ? '(The tab was in the background; Sidekick brought it to the front so the page renders.)\n'
+        : '(The tab is hidden and could not be shown; sections may be empty. Ask the user to bring it to the front.)\n';
+    }
+  }
+  let doSweep = sweep;
+  if (doSweep == null) {
+    try {
+      doSweep = LAZY_HOSTS.test(new URL(tab.url).hostname);
+    } catch {
+      doSweep = false;
+    }
+  }
+  if (doSweep) {
+    const steps = await sweepPage(tab.id).catch(() => 0);
+    if (steps) note += `(Scrolled through the page once (${steps} steps) so lazy sections are drawn.)\n`;
+  }
+  return note;
+}
+
+async function sweepPage(tabId) {
+  const init = await callFrame(tabId, 0, 'sweep', [{mode: 'init'}]);
+  if (!init || !(init.max > 40)) return 0;
+  let steps = 0;
+  let lastH = init.h;
+  await settle(tabId, 60, 700);
+  for (; steps < 40; steps++) {
+    const r = await callFrame(tabId, 0, 'sweep', [{mode: 'step'}]);
+    if (!r) break;
+    // Give the page a moment to react to the scroll (lazy sections draw on the next frame).
+    await settle(tabId, 60, 900, {since: r.mut, react: 150});
+    if (r.atEnd && r.h === lastH) {
+      steps++;
+      break;
+    }
+    lastH = r.h;
+  }
+  await settle(tabId, 60, 700);
+  await callFrame(tabId, 0, 'sweep', [{mode: 'restore'}]).catch(() => {});
+  return steps;
+}
+
 function prefixRefs(text, frameId) {
   if (!frameId) return text;
   return text.replace(/^(e\d+) /gm, `f${frameId}$1 `);
@@ -946,10 +1013,11 @@ const METHODS = {
     return {text: await pageView(tab)};
   },
 
-  async look({scope, max}, s) {
+  async look({scope, max, sweep}, s) {
     const tab = await currentTab(s);
     setActivity(s, 'Looking at the page');
-    return {text: await pageView(tab, {scope, max})};
+    const note = await prepareTab(tab, {sweep});
+    return {text: note + (await pageView(tab, {scope, max}))};
   },
 
   async act({steps, look}, s) {
@@ -1124,18 +1192,20 @@ const METHODS = {
     throw new Error(`Unknown downloads action ${action}.`);
   },
 
-  async read({scope, maxChars, offset}, s) {
+  async read({scope, maxChars, offset, sweep}, s) {
     const tab = await currentTab(s);
     setActivity(s, 'Reading the page');
+    const note = await prepareTab(tab, {sweep});
     const {frameId, ref} = parseRef(scope);
     const r = await callFrame(tab.id, frameId, 'read', [{scope: ref, maxChars, offset}]);
     if (r?.error) throw new Error(r.error);
-    return {text: r.text || '(no text)'};
+    return {text: note + (r.text || '(no text)')};
   },
 
-  async find({query}, s) {
+  async find({query, sweep}, s) {
     const tab = await currentTab(s);
     setActivity(s, `Finding "${query}"`);
+    const note = await prepareTab(tab, {sweep});
     const frames = await callAllFrames(tab.id, 'find', [{query}]);
     const parts = [];
     for (const f of frames) {
@@ -1143,7 +1213,7 @@ const METHODS = {
       if (!t || t.startsWith('Nothing matches')) continue;
       parts.push(f.frameId ? `--- frame f${f.frameId} ---\n${prefixRefs(t, f.frameId)}` : t);
     }
-    return {text: parts.join('\n') || `Nothing matches "${query}" on this page.`};
+    return {text: note + (parts.join('\n') || `Nothing matches "${query}" on this page.${sweep ? '' : ' If a section looks empty, retry with sweep:true.'}`)};
   },
 
   async tabs({action, tab: tabId}, s) {
@@ -1182,6 +1252,15 @@ const METHODS = {
   async screenshot({quality = 60}, s) {
     const tab = await currentTab(s);
     setActivity(s, 'Taking a screenshot');
+    if (!(await chrome.tabs.get(tab.id)).active) {
+      // A background tab: capture through the debugger so it need not be activated.
+      try {
+        const note = await prepareTab(tab);
+        const send = await dbg(tab.id);
+        const shot = await send('Page.captureScreenshot', {format: 'jpeg', quality: Math.max(10, Math.min(90, quality))});
+        return {text: `${note}Screenshot of tab ${tab.id}: ${tab.title}`, image: shot.data, mime: 'image/jpeg'};
+      } catch {}
+    }
     return withWindowActive(tab.windowId, async () => {
       const cur = await chrome.tabs.get(tab.id);
       if (!cur.active) {

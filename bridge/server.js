@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.9';
+const VERSION = '0.1.10';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -605,6 +605,7 @@ server.registerTool(
       scope: z.string().optional().describe('"main" (default), "all", "viewport", a ref, or a CSS selector.'),
       max: z.number().optional().describe('Max elements to list (default 150).'),
       full: z.boolean().optional().describe('Show the full view even if nothing changed since the last look.'),
+      sweep: z.boolean().optional().describe('Scroll through the page once first so lazily drawn sections render (automatic on Facebook/Meta; also shows a hidden tab).'),
     },
   },
   tool('look', 30_000),
@@ -733,6 +734,7 @@ server.registerTool(
       maxChars: z.number().optional().describe('Default 6000.'),
       offset: z.number().optional().describe('Character offset to continue a long text.'),
       full: z.boolean().optional().describe('Show the full text even if nothing changed since the last read.'),
+      sweep: z.boolean().optional().describe('Scroll through the page once first so lazily drawn sections render.'),
     },
   },
   tool('read', 30_000),
@@ -742,7 +744,10 @@ server.registerTool(
   'find',
   {
     description: 'Find elements and text on the current page matching a query (case-insensitive). Faster and smaller than a full look.',
-    inputSchema: {query: z.string().describe('Text to search for.')},
+    inputSchema: {
+      query: z.string().describe('Text to search for.'),
+      sweep: z.boolean().optional().describe('Scroll through the page once first so lazily drawn sections render.'),
+    },
   },
   tool('find', 30_000),
 );

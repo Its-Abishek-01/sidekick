@@ -146,6 +146,71 @@
     return '';
   }
 
+  // Names for controls that have none: text right after the control (a label
+  // written as a sibling), the first text of its row/card, or the heading above.
+  const CONTROLS = 'input,select,textarea,button,[role=checkbox],[role=switch],[role=radio],[role=combobox]';
+  function afterText(el) {
+    let p = el;
+    for (let i = 0; i < 3 && p && p !== document.body; i++, p = p.parentElement) {
+      const s = p.nextElementSibling;
+      if (s && !s.matches(CONTROLS) && !s.querySelector(CONTROLS)) {
+        const t = clean(s.innerText, 60);
+        if (t) return t;
+      }
+      let n = p.nextSibling;
+      while (n && n.nodeType === 3 && !n.textContent.trim()) n = n.nextSibling;
+      if (n && n.nodeType === 3) {
+        const t = clean(n.textContent, 60);
+        if (t) return t;
+      }
+    }
+    return '';
+  }
+  // First plain text of a row/card: text that is not inside a control.
+  function plainText(c) {
+    for (const n of c.childNodes) {
+      let t = '';
+      if (n.nodeType === 3) t = clean(n.textContent, 50);
+      else if (n.nodeType === 1 && !n.matches(CONTROLS) && !n.querySelector(CONTROLS) && !SKIP_TAGS.has(n.localName)) t = clean(n.innerText, 50);
+      if (t && t.length > 1) return t;
+    }
+    return '';
+  }
+  function containerText(el) {
+    let c = el.parentElement;
+    for (let i = 0; i < 5 && c && c !== document.body; i++, c = c.parentElement) {
+      if (c.querySelectorAll(CONTROLS).length > 4) break;
+      const t = plainText(c);
+      if (t) return t;
+    }
+    return '';
+  }
+  function headingAbove(el) {
+    let p = el;
+    for (let i = 0; i < 6 && p && p !== document.body; i++, p = p.parentElement) {
+      let s = p.previousElementSibling;
+      for (let j = 0; j < 6 && s; j++, s = s.previousElementSibling) {
+        const h = s.matches('h1,h2,h3,h4,h5,h6,[role=heading]') ? s : s.querySelector?.('h1,h2,h3,h4,h5,h6,[role=heading]');
+        if (h) {
+          const t = clean(h.innerText, 50);
+          if (t) return t;
+        }
+      }
+    }
+    return '';
+  }
+  const CTX_KINDS = new Set(['checkbox', 'switch', 'radio', 'button', 'link']);
+  function ctxName(el, kind) {
+    if (!CTX_KINDS.has(kind)) return '';
+    const t = afterText(el) || containerText(el) || headingAbove(el);
+    return kind === 'button' || kind === 'link' ? (t ? `(no label) ${t}` : '') : t;
+  }
+  // Repeated generic names ("Edit" x18): say which row/card each one belongs to.
+  let dupNames = new Set();
+  function dupContext(el) {
+    return containerText(el) || headingAbove(el);
+  }
+
   const NAMED_BY_CONTENT = new Set(['button', 'link', 'tab', 'menuitem', 'option', 'treeitem', 'checkbox', 'radio', 'switch']);
 
   function nameOf(el, kind) {
@@ -163,7 +228,9 @@
       if (i) n = i.getAttribute('alt') || i.getAttribute('aria-label') || i.textContent || '';
     }
     if (!n && el.localName === 'a') n = (el.getAttribute('href') || '').slice(0, 60);
+    if (!n && (kind === 'checkbox' || kind === 'switch' || kind === 'radio')) n = afterText(el);
     if (!n && kind !== 'button' && kind !== 'link') n = nearbyLabel(el);
+    if (!n) n = ctxName(el, kind);
     if (!n && el.localName === 'input' && el.name) n = el.name;
     return clean(n, 80);
   }
@@ -385,6 +452,14 @@
         if (k && roots.every(r => !r.el.contains(el)) && isShown(el, k)) outside++;
       });
     }
+    const seen = new Map();
+    for (const it of items) {
+      if (it.el && (it.kind === 'button' || it.kind === 'link' || it.kind === 'checkbox' || it.kind === 'switch')) {
+        const n = nameOf(it.el, it.kind);
+        seen.set(n, (seen.get(n) || 0) + 1);
+      }
+    }
+    dupNames = new Set([...seen].filter(([n, c]) => c > 1 && n).map(([n]) => n));
     return {items: items.map(finish), note, outside};
   }
 
@@ -437,7 +512,7 @@
     }
     if ((field || kind === 'textbox') && isSensitive(el, name)) line += ' [user fills]';
     if (name.length < 25 && ['checkbox', 'switch', 'button', 'link', 'radio'].includes(kind)) {
-      const ctx = rowContext(el);
+      const ctx = rowContext(el) || (dupNames.has(name) ? dupContext(el) : '');
       if (ctx && ctx !== name) line += ` (row: ${q(ctx)})`;
     }
     return {ref, line, el};
@@ -1284,11 +1359,53 @@
   }
 
   // --------------------------------------------------------------- API --
+  let sweepState = null;
   const api = {
     ...tableApi,
     ping: () => true,
     quietFor: () => Math.round(performance.now() - lastMutation),
     settleInfo: () => ({quiet: Math.round(performance.now() - lastMutation), mut: mutN}),
+    vis: () => ({state: document.visibilityState, focus: document.hasFocus()}),
+    // Scroll the page's main scroll container so lazily drawn sections render.
+    // Driven step by step from the background script (no timers here).
+    sweep({mode} = {}) {
+      if (mode === 'init') {
+        let best = null;
+        let score = 0;
+        const se = document.scrollingElement;
+        if (se && se.scrollHeight > innerHeight + 40) {
+          best = se;
+          score = se.scrollHeight - innerHeight;
+        }
+        for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+          if (el.scrollHeight <= el.clientHeight + 40 || el.clientHeight < 150) continue;
+          const oy = getComputedStyle(el).overflowY;
+          if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') continue;
+          if (!visibleBox(el)) continue;
+          const sc = el.scrollHeight - el.clientHeight;
+          if (sc > score) {
+            best = el;
+            score = sc;
+          }
+        }
+        if (!best) return {max: 0};
+        sweepState = {el: best, start: best.scrollTop};
+        best.scrollTop = 0;
+        return {max: score, h: best.scrollHeight, client: best === se ? innerHeight : best.clientHeight};
+      }
+      const st = sweepState;
+      if (!st) return {max: 0};
+      if (mode === 'step') {
+        const ch = st.el === document.scrollingElement ? innerHeight : st.el.clientHeight;
+        const mut = mutN;
+        st.el.scrollTop += Math.max(100, Math.round(ch * 0.85));
+        const max = st.el.scrollHeight - ch;
+        return {top: st.el.scrollTop, h: st.el.scrollHeight, atEnd: st.el.scrollTop >= max - 2, mut};
+      }
+      st.el.scrollTop = st.start;
+      sweepState = null;
+      return {restored: true};
+    },
     look({scope, max} = {}) {
       try {
         const res = collect({scope});

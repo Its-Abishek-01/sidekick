@@ -406,6 +406,37 @@ await check('memory: history, report and stats show steps, timing and tokens', a
   assert.match(st.text, /By tool/);
 });
 
+await check('lazy sections: sweep renders them, unlabeled controls get names from nearby text', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor');
+  const plain = await tool('look', {full: true}, 'look without sweep');
+  assert.match(plain.text, /Headline/);
+  assert.doesNotMatch(plain.text, /Daily budget/, 'budget section is lazy: not drawn before it is scrolled to');
+  const swept = await tool('look', {sweep: true, full: true}, 'look with sweep');
+  assert.match(swept.text, /Scrolled through the page/);
+  assert.match(swept.text, /textbox "Daily budget"/);
+  assert.match(swept.text, /checkbox "Messenger" = "off"/);
+  assert.match(swept.text, /checkbox "Instagram" = "on"/);
+  assert.match(swept.text, /checkbox "WhatsApp"/);
+  assert.match(swept.text, /button "Edit" \(row: "Diwali Plots - Trichy"\)/);
+  assert.match(swept.text, /button "Edit" \(row: "Weekend Offer"\)/);
+  assert.match(swept.text, /button "\(no label\) Diwali Plots - Trichy"/);
+  const f = await tool('find', {query: 'Daily budget'}, 'find lazy field');
+  assert.match(f.text, /Daily budget/);
+});
+
+await check('hidden tab: Sidekick shows it before reading and says so', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor again');
+  await panel.bringToFront();
+  const r = await tool('act', {steps: [{do: 'reload'}]}, 'reload while hidden');
+  assert.ok(!r.isError, r.text);
+  const v = await tool('look', {full: true}, 'look while hidden');
+  assert.match(v.text, /background|front/);
+  assert.match(v.text, /Headline/, 'sections draw once the tab renders');
+  const shot = await tool('screenshot', {}, 'screenshot of a background tab');
+  assert.ok(!shot.isError, shot.text);
+  await (await claudePage('adset.html')).bringToFront();
+});
+
 await check('workflow: undo restores a typed value, save and run a routine with args', async () => {
   await tool('open', {url: `${BASE}/index.html`}, 'open for workflow');
   await tool('act', {steps: [{do: 'fill', text: 'App name', value: 'First name'}]}, 'fill first');

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ad set editor - Demo Ads Console</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; }
+  #scroller { height: 320px; overflow: auto; border: 1px solid #d1d5db; margin: 8px; padding: 0 12px; }
+  section { min-height: 700px; border-bottom: 1px solid #eee; }
+  .skeleton { height: 40px; background: #eee; margin: 8px 0; }
+  .adrow { display: flex; gap: 12px; align-items: center; padding: 4px 0; }
+  .box { width: 16px; height: 16px; border: 1px solid #555; display: inline-block; vertical-align: middle; }
+  .box[aria-checked=true] { background: #2563eb; }
+  .err { color: #b91c1c; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Ad set editor</h1>
+<div id="scroller">
+  <!-- Sections draw their controls only while the tab is visible AND the section is scrolled into view (like Meta). -->
+  <section id="creative" data-name="creative"><h2>Ad creative</h2><div class="skeleton"></div></section>
+  <section id="dest" data-name="dest"><h2>Destination</h2><div class="skeleton"></div></section>
+  <section id="budget" data-name="budget"><h2>Budget &amp; schedule</h2><div class="skeleton"></div></section>
+</div>
+</main>
+<script>
+const TEMPLATES = {
+  creative: `
+    <label for="headline">Headline</label> <input id="headline" type="text"><br>
+    <label for="desc">Description</label> <input id="desc" type="text"><br>
+    <div class="adrow"><span>Diwali Plots - Trichy</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>
+    <div class="adrow"><span>Summer Villas</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>
+    <div class="adrow"><span>Weekend Offer</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>`,
+  dest: `
+    <div class="adrow"><div class="box" role="checkbox" aria-checked="false" tabindex="0"></div><span>Messenger</span></div>
+    <div class="adrow"><div class="box" role="checkbox" aria-checked="true" tabindex="0"></div><span>Instagram</span></div>
+    <div class="adrow"><div class="box" role="checkbox" aria-checked="false" tabindex="0"></div><span>WhatsApp</span></div>`,
+  budget: `
+    <label for="amount">Daily budget</label> <input id="amount" type="text" value="" aria-describedby="amtErr"><div id="amtErr" class="err">Budget must be at least INR 279.66</div>
+    <label for="end">End date</label> <input id="end" type="text" value="">`,
+};
+const done = new Set();
+function render(sec) {
+  const name = sec.dataset.name;
+  if (done.has(name) || document.visibilityState !== 'visible') return;
+  done.add(name);
+  sec.querySelector('.skeleton')?.remove();
+  sec.insertAdjacentHTML('beforeend', TEMPLATES[name]);
+  document.querySelectorAll('.box[role=checkbox]').forEach(b => (b.onclick = () => b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true')));
+}
+const root = document.getElementById('scroller');
+const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && render(e.target)), {root});
+document.querySelectorAll('section').forEach(s => io.observe(s));
+document.addEventListener('visibilitychange', () => {
+  // Re-check what is on screen once the tab becomes visible.
+  const r = root.getBoundingClientRect();
+  document.querySelectorAll('section').forEach(s => {
+    const b = s.getBoundingClientRect();
+    if (b.top < r.bottom && b.bottom > r.top) render(s);
+  });
+});
+</script>
+</body>
+</html>
