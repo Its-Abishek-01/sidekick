@@ -990,6 +990,58 @@
     return out.length ? ' Similar: ' + out.join(' ; ') : '';
   }
 
+  // ---- learned locators: a stable CSS selector remembered per site/page/label,
+  // tried first so repeat steps skip the page-wide search. Verified by name.
+  let learnNote = null;
+  let hintUsed = false;
+  const STABLE_ID = /^[A-Za-z][\w-]{2,40}$/;
+  function locatorFor(el) {
+    if (!el || el.nodeType !== 1) return null;
+    const uniq = sel => {
+      try {
+        return document.querySelectorAll(sel).length === 1 ? sel : null;
+      } catch {
+        return null;
+      }
+    };
+    const esc = v => String(v).replace(/["\\]/g, '\\$&');
+    const tid = el.getAttribute('data-testid') || el.getAttribute('data-test-id') || el.getAttribute('data-test');
+    if (tid) {
+      const sel = uniq(`[data-testid="${esc(tid)}"],[data-test-id="${esc(tid)}"],[data-test="${esc(tid)}"]`);
+      if (sel) return sel;
+    }
+    if (el.id && STABLE_ID.test(el.id) && !/\d{4,}|[0-9a-f]{8,}/i.test(el.id)) {
+      const sel = uniq('#' + CSS.escape(el.id));
+      if (sel) return sel;
+    }
+    if (el.getAttribute('name') && /^[\w.\-\[\]]{1,60}$/.test(el.getAttribute('name'))) {
+      const sel = uniq(`${el.localName}[name="${esc(el.getAttribute('name'))}"]`);
+      if (sel) return sel;
+    }
+    const al = el.getAttribute('aria-label');
+    if (al && al.length < 60) {
+      const sel = uniq(`${el.localName}[aria-label="${esc(al)}"]`);
+      if (sel) return sel;
+    }
+    return null;
+  }
+  // The element a remembered selector points at, only if it still looks like the right control.
+  function viaHint(hint, text, role) {
+    if (!hint) return null;
+    let el = null;
+    try {
+      el = document.querySelector(hint);
+    } catch {}
+    if (!el || !visibleBox(el)) return null;
+    const kind = kindOf(el);
+    if (!kind) return null;
+    if (role && !String(kind).startsWith(role) && el.getAttribute('role') !== role) return null;
+    const want = norm(text);
+    const name = norm(nameOf(el, kind));
+    if (name !== want && !(want.length > 2 && (name.includes(want) || want.includes(name) && name.length > 2))) return null;
+    return el;
+  }
+
   function target(s) {
     let el = null;
     if (s.ref) {
@@ -999,8 +1051,14 @@
       el = safeQuery(s.selector);
       if (!el) throw new Error(`No element matches selector ${q(s.selector)}.`);
     } else if (s.text) {
-      el = findByText(s.text, s.role);
-      if (!el) throw new Error(`No element with text ${q(s.text)}${s.role ? ` and role ${s.role}` : ''}.${suggest(s.text)}`);
+      el = viaHint(s.hint, s.text, s.role);
+      if (el) hintUsed = true;
+      else {
+        el = findByText(s.text, s.role);
+        if (!el) throw new Error(`No element with text ${q(s.text)}${s.role ? ` and role ${s.role}` : ''}.${suggest(s.text)}`);
+        const sel = locatorFor(el);
+        if (sel) learnNote = {text: s.text, role: s.role || '', sel};
+      }
     }
     return el;
   }
@@ -1291,13 +1349,22 @@
   // Labels may carry a section: "Budget & schedule > Daily budget".
   const NOT_FIELD = new Set(['link', 'tab', 'menuitem', 'option', 'treeitem', 'table']);
 
-  function findField(label) {
+  function findField(label, hint, cache) {
+    if (hint) {
+      const e = viaHint(hint, String(label).split(/\s*[›>]\s*/).pop(), '');
+      if (e) {
+        hintUsed = true;
+        return {hit: {it: {el: e, name: nameOf(e, kindOf(e)), line: `e0 ${kindOf(e)}`}, kind: kindOf(e), section: ''}};
+      }
+    }
     const parts = String(label).split(/\s*[›>]\s*/).filter(Boolean);
     const want = norm(parts.pop() || '');
     const sec = parts.length ? norm(parts.join(' ')) : '';
     let section = '';
     const hits = [];
-    for (const it of collect({scope: 'all', rich: true}).items) {
+    const items = cache && cache.items ? cache.items : collect({scope: 'all', rich: true}).items;
+    if (cache) cache.items = items;
+    for (const it of items) {
       if (it.head) {
         section = it.head.replace(/^#+\s*/, '').replace(/^\[|\]$/g, '');
         continue;
@@ -1311,7 +1378,7 @@
       if (name === want) s = 100;
       else if (name.startsWith(want)) s = 60;
       else if (want.length > 2 && name.includes(want)) s = 40;
-      if (s) hits.push({s, it, kind, section});
+      if (s && it.el.isConnected) hits.push({s, it, kind, section});
     }
     // Labeled groups of segments (hour / minute / AM-PM, day / month / year).
     for (const g of document.querySelectorAll('[role=group],fieldset')) {
@@ -1321,6 +1388,12 @@
       if (name === want) sc = 100;
       else if (name && want.length > 2 && name.includes(want)) sc = 40;
       if (sc) hits.push({s: sc, it: {el: g, name, line: 'e0 group'}, kind: 'group', section: ''});
+    }
+    if (!hits.length && cache?.items && !cache.fresh) {
+      // Fields may have appeared since the first search (conditional sections): search once more.
+      cache.items = null;
+      cache.fresh = true;
+      return findField(label, null, cache);
     }
     if (!hits.length) return {error: `No field matches ${q(label)}.${suggest(want)}`};
     const top = Math.max(...hits.map(h => h.s));
@@ -1440,13 +1513,15 @@
     return {prev};
   }
 
-  async function setFields(fields) {
+  async function setFields(fields, hints) {
     const entries = Array.isArray(fields) ? fields.map(f => [f.label, f.value]) : Object.entries(fields || {});
     if (!entries.length) throw new Error('set needs "fields": {"Label": value, ...}.');
     const results = [];
     const undoSteps = [];
+    const learn = [];
+    const cache = {items: null, fresh: false};
     for (const [label, value] of entries) {
-      const found = findField(label);
+      const found = findField(label, hints?.[label], cache);
       if (found.error) {
         results.push({label, ok: false, err: found.error});
         continue;
@@ -1456,12 +1531,14 @@
         const {prev} = await setOne(hit, value);
         const ref = refOf(hit.it.el);
         results.push({label, ok: true, ref, kind: hit.kind});
+        const sel = locatorFor(hit.it.el);
+        if (sel && sel !== hints?.[label]) learn.push({label, sel});
         if (prev !== undefined && String(prev) !== String(value)) undoSteps.push({do: 'fill', ref, value: prev});
       } catch (e) {
         results.push({label, ok: false, sensitive: Boolean(e.sensitive), err: String(e.message || e)});
       }
     }
-    return {results, undoSteps};
+    return {results, undoSteps, learn};
   }
 
   // Saved value + error of a field after the page has reacted.
@@ -1746,8 +1823,12 @@
     },
     async step(s) {
       const mut = mutN;
+      learnNote = null;
+      hintUsed = false;
       const r = await api.runStep(s);
       r.mut = mut;
+      if (r.ok && learnNote) r.learn = learnNote;
+      if (hintUsed) r.fast = true;
       return r;
     },
     async runStep(s) {
@@ -1779,7 +1860,7 @@
             return {ok: true, msg: await fill(e, s.value), ref: refOf(e), prev};
           }
           case 'set': {
-            const {results, undoSteps} = await setFields(s.fields);
+            const {results, undoSteps, learn} = await setFields(s.fields, s.hints);
             const bad = results.filter(r => !r.ok && !r.sensitive);
             return {
               ok: bad.length === 0,
@@ -1787,6 +1868,7 @@
               msg: `set ${results.filter(r => r.ok).length} of ${results.length} fields`,
               set: results,
               undoSteps,
+              learnFields: learn,
             };
           }
           case 'check':

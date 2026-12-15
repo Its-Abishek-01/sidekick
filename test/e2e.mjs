@@ -462,6 +462,60 @@ await check('set: many fields by label in one step, with saved values and valida
   assert.match(f.text, /= "100"/);
 });
 
+await check('learned locators: the second step on the same label uses the remembered selector', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor for locators');
+  const fast = () => sw.evaluate(() => [...sessions.values()].reduce((n, s) => n + (s.stats?.fast || 0), 0));
+  const before = await fast();
+  const a = await tool('act', {steps: [{do: 'click', text: 'Save draft'}, {do: 'set', fields: {Headline: 'One'}}]}, 'first click + set (learns)');
+  assert.ok(!a.isError, a.text);
+  await sw.evaluate(() => new Promise(r => setTimeout(r, 1000))); // let the store flush
+  const stored = await sw.evaluate(async () => (await chrome.storage.local.get(null))['loc:127.0.0.1']);
+  const keys = Object.keys(stored || {});
+  assert.ok(keys.some(k => k.endsWith('|save draft|')), keys.join(', '));
+  assert.ok(keys.some(k => k.endsWith('|headline|')), keys.join(', '));
+  assert.ok(!JSON.stringify(stored).includes('One'), 'typed values are never stored');
+  const b = await tool('act', {steps: [{do: 'click', text: 'Save draft'}, {do: 'set', fields: {Headline: 'Two'}}]}, 'second click + set (known)');
+  assert.ok(!b.isError, b.text);
+  assert.match(b.text, /✓ Headline = "Two"/);
+  assert.ok((await fast()) - before >= 2, 'both steps used remembered selectors');
+  // A stale selector falls back to the normal search.
+  await sw.evaluate(() => chrome.storage.local.set({'loc:127.0.0.1': {'/adset.html|save draft|': {sel: '#nope', t: Date.now()}}}));
+  await sw.evaluate(() => locCache.clear());
+  const c = await tool('act', {steps: [{do: 'click', text: 'Save draft'}]}, 'stale selector falls back');
+  assert.ok(!c.isError, c.text);
+});
+
+await check('playbook: sections, ask-first steps are skipped and listed, then included on request', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor for playbook');
+  await tool('look', {form: true}, 'prime lazy sections');
+  const steps = [
+    {do: 'set', fields: {Headline: '{{headline}}'}, section: 'Ad creative'},
+    {do: 'set', fields: {'Daily budget': '{{budget}}', 'Budget type': 'Lifetime budget'}, section: 'Budget'},
+    {do: 'set', fields: {Messenger: true}, section: 'Destination', ask: 'Messenger destination: only if the user wants it'},
+  ];
+  const saved = await tool('workflow', {action: 'save', name: 'e2e-playbook', description: 'ad set basics', site: '127.0.0.1', steps}, 'save playbook');
+  assert.match(saved.text, /for 127\.0\.0\.1.*1 ask-first/);
+  const list = await tool('workflow', {action: 'list', site: '127.0.0.1'}, 'list for site');
+  assert.match(list.text, /e2e-playbook \[127\.0\.0\.1\].*1 ask-first/);
+  const show = await tool('workflow', {action: 'show', name: 'e2e-playbook'}, 'show');
+  assert.match(show.text, /## Budget\n2\. set Daily budget="\{\{budget\}\}"/);
+  assert.match(show.text, /ASK FIRST: Messenger destination/);
+  const run = await tool('workflow', {action: 'run', name: 'e2e-playbook', args: {headline: 'Hello', budget: '350'}}, 'run playbook');
+  assert.ok(!run.isError, run.text);
+  assert.match(run.text, /ran 2 of 3 steps/);
+  assert.match(run.text, /## Ad creative/);
+  assert.match(run.text, /✓ Daily budget = "350"/);
+  assert.match(run.text, /Skipped, ask the user first:\n- Messenger destination/);
+  const f1 = await tool('find', {query: 'Messenger'}, 'messenger still off');
+  assert.match(f1.text, /"Messenger" = "off"/);
+  const only = await tool('workflow', {action: 'run', name: 'e2e-playbook', args: {headline: 'x', budget: '400'}, include: ['messenger'], sections: ['Destination']}, 'run included section');
+  assert.match(only.text, /ran 1 of 3 steps/);
+  assert.match(only.text, /✓ Messenger = "on"/);
+  const miss = await tool('workflow', {action: 'run', name: 'e2e-playbook', args: {headline: 'x'}}, 'missing arg');
+  assert.ok(miss.isError && /Missing args: budget/.test(miss.text));
+  await tool('workflow', {action: 'delete', name: 'e2e-playbook'}, 'delete playbook');
+});
+
 await check('hidden tab: Sidekick shows it before reading and says so', async () => {
   await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor again');
   await panel.bringToFront();

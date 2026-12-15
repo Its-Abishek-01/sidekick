@@ -286,3 +286,14 @@ unusual custom widgets, iframes).
   Undo covers `set`. Fixture `adset.html`: select, masked date, segmented time,
   budget minimum check; 37/37. Not verified on real Meta (its segmented time
   and calendar widgets may need the trusted-input path).
+- **2026-12-15 (19)** - Step (d), learned locators and playbooks (v0.1.13).
+  Locators: after a text/label step finds its control, the page script returns
+  a stable selector (data-testid, stable id, name, aria-label; unique in the
+  page); the background keeps `loc:<host>` in chrome.storage.local keyed by page
+  pattern + label (+ role), 300 per site, no values. Next time the selector is
+  tried first and verified by name, else normal search. `set` also searches the
+  page once for all its labels (it used to collect the page per field).
+  Playbooks: `workflow` steps got `section` and `ask`; `run` runs sections as
+  separate acts, skips and lists `ask` steps unless `include`, `sections` picks
+  groups, `show` prints a playbook, `list site=`; opening a site mentions its
+  routines. Fixture button `#saveDraft`; tests 39/39.

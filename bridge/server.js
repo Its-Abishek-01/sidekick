@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.12';
+const VERSION = '0.1.13';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -405,7 +405,14 @@ function memoryHint(host) {
       if (line && line[1].split(/[,\s]+/).some(h => h && (host === h || host.endsWith('.' + h)))) names.push(f.slice(0, -3));
     }
     hintedHosts.add(host);
-    return names.length ? `\n\n[Sidekick memory] Notes exist for ${host}: ${names.join(', ')}. Read them first with the memory tool (action "read").` : '';
+    let flows = [];
+    try {
+      flows = fs.readdirSync(WF_DIR).filter(f => f.endsWith('.json')).map(f => JSON.parse(fs.readFileSync(path.join(WF_DIR, f), 'utf8'))).filter(w => w.site && (host === w.site || host.endsWith('.' + w.site))).map(w => w.name);
+    } catch {}
+    const parts = [];
+    if (names.length) parts.push(`Notes exist for ${host}: ${names.join(', ')}. Read them first with the memory tool (action "read").`);
+    if (flows.length) parts.push(`Saved routines for ${host}: ${flows.join(', ')} (workflow tool: show, then run).`);
+    return parts.length ? `\n\n[Sidekick memory] ${parts.join(' ')}` : '';
   } catch {
     return '';
   }
@@ -546,7 +553,8 @@ const server = new McpServer(
     instructions:
       'Sidekick keeps notes about sites it has worked on (steps, answers, quirks, ids) in its memory. ' +
       'Before working on a site such as Play Console, Meta Ads Manager, GitHub or WhatsApp Web, call the memory tool (action "list", then "read"). ' +
-      'After finishing something new or learning a quirk, save it with action "save". Never save passwords, codes, card or ID numbers.',
+      'After finishing something new or learning a quirk, save it with action "save". Never save passwords, codes, card or ID numbers. ' +
+      'For a flow you have done before, check the workflow tool (list for the site) and run a saved routine instead of redoing it step by step.',
   },
 );
 
@@ -581,6 +589,8 @@ const Step = z.object({
   timeout: z.number().optional().describe('Max ms for this step (wait default 10000).'),
   trusted: z.boolean().optional().describe('Use real OS-level input via the Chrome debugger (shows a debugging bar). Only for sites that ignore normal clicks/keys.'),
   optional: z.boolean().optional().describe('Continue the batch even if this step fails.'),
+  ask: z.string().optional().describe('Saved routines only: this step needs the user\'s OK first (say why, e.g. "Tracking section: pixel and events"). It is skipped on run unless included.'),
+  section: z.string().optional().describe('Saved routines only: group name; each group runs as its own act, and groups can be run on their own.'),
 });
 
 server.registerTool(
@@ -1078,6 +1088,22 @@ function substitute(steps, args = {}) {
   return fix(steps);
 }
 
+const stepText = x => {
+  const t = x.do === 'set' ? Object.entries(x.fields || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ') : x.text || x.selector || x.ref || x.url || x.key || x.until || '';
+  return `${x.do} ${t}`.trim() + (x.ask ? `  [ASK FIRST: ${x.ask}]` : '');
+};
+
+function groupBySection(steps) {
+  const groups = [];
+  for (const st of steps) {
+    const name = st.section || '';
+    const last = groups[groups.length - 1];
+    if (last && last.name === name) last.steps.push(st);
+    else groups.push({name, steps: [st]});
+  }
+  return groups;
+}
+
 async function runUndo() {
   const idx = [...lastActs.keys()].reverse().find(i => lastActs[i].undo.length || lastActs[i].irreversible.length);
   if (idx === undefined) return {text: 'Nothing to undo: no recent act step can be reversed.'};
@@ -1100,19 +1126,23 @@ server.registerTool(
     description:
       'Saved routines and undo. save: store act steps that worked as a named routine (steps, or fromLast: N recent act batches); use {{name}} in values that change. ' +
       'run: replay a routine as ONE call (args fills {{name}}); routines with submit/pay/delete/publish-type clicks need approve:true. list, delete. ' +
+      'A routine is a per-site playbook: steps by label and value, grouped with "section", optional or risky items marked "ask" (skipped on run and listed until the user agrees; then run with include). show prints one. ' +
       'undo: reverse the last act batch where possible (restores typed values, checkboxes, back after goto); clicks and key presses cannot be undone and are listed.',
     inputSchema: {
-      action: z.enum(['list', 'save', 'run', 'delete', 'undo']),
+      action: z.enum(['list', 'show', 'save', 'run', 'delete', 'undo']),
       name: z.string().optional().describe('Routine name, e.g. "meta-daily-spend".'),
       description: z.string().optional().describe('save: one line about what it does and where it starts.'),
       steps: z.array(Step).optional().describe('save: the steps (same as act).'),
       fromLast: z.number().optional().describe('save: take the steps of the last N act batches in this session.'),
       args: z.record(z.union([z.string(), z.number(), z.boolean()])).optional().describe('run: values for {{name}} placeholders.'),
       approve: z.boolean().optional().describe('run: the user approved the risky clicks in this routine.'),
+      site: z.string().optional().describe('save: host this routine is for (default: the page just used); list: only routines for this host.'),
+      sections: z.array(z.string()).optional().describe('run: only these groups (default all).'),
+      include: z.union([z.literal('all'), z.array(z.string())]).optional().describe('run: run steps marked ask for these reasons (text match) or "all" - only after the user said yes. Others are skipped and listed.'),
       browser: z.string().optional(),
     },
   },
-  async ({action, name, description, steps, fromLast, args, approve, browser}) => {
+  async ({action, name, description, steps, fromLast, args, approve, browser, site, sections, include}) => {
     try {
       if (action === 'undo') {
         await pickConn(browser);
@@ -1120,20 +1150,33 @@ server.registerTool(
       }
       fs.mkdirSync(WF_DIR, {recursive: true});
       if (action === 'list') {
-        const files = fs.readdirSync(WF_DIR).filter(f => f.endsWith('.json')).sort();
-        if (!files.length) return toContent({text: 'No saved routines yet.'});
+        const all = fs.readdirSync(WF_DIR).filter(f => f.endsWith('.json')).sort().map(f => JSON.parse(fs.readFileSync(path.join(WF_DIR, f), 'utf8')));
+        const list = all.filter(w => !site || (w.site && (w.site === site || w.site.endsWith('.' + site) || site.endsWith('.' + w.site))));
+        if (!list.length) return toContent({text: site ? `No saved routines for ${site}.` : 'No saved routines yet.'});
         return toContent({
-          text: files
-            .map(f => {
-              const w = JSON.parse(fs.readFileSync(path.join(WF_DIR, f), 'utf8'));
+          text: list
+            .map(w => {
               const ph = placeholders(w.steps);
-              return `${w.name} - ${w.description || ''} (${w.steps.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''})`;
+              const asks = w.steps.filter(x => x.ask).length;
+              return `${w.name}${w.site ? ` [${w.site}]` : ''} - ${w.description || ''} (${w.steps.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}${asks ? `; ${asks} ask-first` : ''})`;
             })
             .join('\n'),
         });
       }
       const n = memName(name);
       if (!n) throw new Error(`${action} needs "name".`);
+      if (action === 'show') {
+        if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}". Use list.`);
+        const w = JSON.parse(fs.readFileSync(wfFile(n), 'utf8'));
+        const ph = placeholders(w.steps);
+        const out = [`${w.name}${w.site ? ` [${w.site}]` : ''}: ${w.description || ''}${ph.length ? `\nargs: ${ph.join(', ')}` : ''}`];
+        let i = 0;
+        for (const g of groupBySection(w.steps)) {
+          out.push(g.name ? `## ${g.name}` : '##');
+          for (const x of g.steps) out.push(`${++i}. ${stepText(x)}`);
+        }
+        return toContent({text: out.join('\n')});
+      }
       if (action === 'delete') {
         if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}".`);
         fs.unlinkSync(wfFile(n));
@@ -1146,13 +1189,13 @@ server.registerTool(
         list = list.map(({files, ...x}) => x);
         const bad = secretLike(JSON.stringify(list));
         if (bad) throw new Error(`Not saved: the steps look like they hold ${bad}. Use a {{param}} for it.`);
-        const w = {name: n, description: description || '', saved: new Date().toISOString(), steps: list};
+        const w = {name: n, description: description || '', site: site || lastWhere?.host || '', saved: new Date().toISOString(), steps: list};
         fs.writeFileSync(wfFile(n), JSON.stringify(w, null, 2));
         const risky = riskySteps(list);
         const ph = placeholders(list);
         return toContent({
           text:
-            `Saved routine "${n}" (${list.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}).` +
+            `Saved routine "${n}"${w.site ? ` for ${w.site}` : ''} (${list.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}${list.some(x => x.ask) ? `; ${list.filter(x => x.ask).length} ask-first` : ''}).` +
             (risky.length ? ` It has risky clicks (${risky.map(x => x.text).join(', ')}): run will need approve:true.` : '') +
             (!ph.length && list.some(x => x.do === 'fill') ? ' Typed values were saved as given; use {{name}} for any that change between runs.' : ''),
         });
@@ -1160,13 +1203,28 @@ server.registerTool(
       // run
       if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}". Use list.`);
       const w = JSON.parse(fs.readFileSync(wfFile(n), 'utf8'));
-      const list = substitute(w.steps, args);
+      const all = substitute(w.steps, args);
+      const wantsAsk = x => include === 'all' || (Array.isArray(include) && include.some(k => x.ask.toLowerCase().includes(k.toLowerCase())));
+      const skipped = all.filter(x => x.ask && !wantsAsk(x));
+      const list = all.filter(x => !x.ask || wantsAsk(x)).filter(x => !sections || sections.some(k => (x.section || '').toLowerCase() === k.toLowerCase()));
       const risky = riskySteps(list);
       if (risky.length && !approve) {
         throw new Error(`Routine "${n}" clicks ${risky.map(x => `"${x.text}"`).join(', ')}. Ask the user, then run again with approve:true.`);
       }
-      const r = await call('act', await prepareSteps({steps: list}), actTimeout(list), {browser});
-      return toContent({...r, text: `Routine "${n}":\n${r.text}`});
+      const groups = groupBySection(list.map(({ask, section, ...x}) => ({...x, __s: section || '', __a: ask})));
+      const out = [];
+      let last = null;
+      let ran = 0;
+      for (const g of groups) {
+        const gs = g.steps.map(({__s, __a, ...x}) => x);
+        last = await call('act', await prepareSteps({steps: gs}), actTimeout(gs), {browser});
+        ran += gs.length;
+        out.push(`${groups.length > 1 || g.steps[0].__s ? `## ${g.steps[0].__s || 'steps'}\n` : ''}${last.text}`);
+        if (last.isError) break;
+      }
+      let text = `Routine "${n}": ran ${ran} of ${all.length} steps${last?.isError ? ' (stopped at a failure)' : ''}.`;
+      if (skipped.length) text += `\nSkipped, ask the user first:\n${skipped.map(x => `- ${x.ask}  [${stepText({...x, ask: ''})}]`).join('\n')}\nTo run them after a yes: include:["<reason text>"] or "all".`;
+      return toContent({...(last || {}), text: `${text}\n${out.join('\n')}`.trim(), isError: Boolean(last?.isError)});
     } catch (err) {
       return errorContent(err);
     }
