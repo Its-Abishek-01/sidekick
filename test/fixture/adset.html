@@ -11,6 +11,7 @@
   .adrow { display: flex; gap: 12px; align-items: center; padding: 4px 0; }
   .box { width: 16px; height: 16px; border: 1px solid #555; display: inline-block; vertical-align: middle; }
   .box[aria-checked=true] { background: #2563eb; }
+  .sec { font-weight: 600; font-size: 16px; margin: 8px 0; }
   .err { color: #b91c1c; font-size: 12px; }
 </style>
 </head>
@@ -33,11 +34,13 @@ const TEMPLATES = {
     <div class="adrow"><span>Summer Villas</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>
     <div class="adrow"><span>Weekend Offer</span> <button>Edit</button> <button><svg width="10" height="10"><rect width="10" height="10"/></svg></button></div>`,
   dest: `
+    <div class="sec">Conversion location</div>
+    <label for="conv">Website URL</label> <input id="conv" type="text" required><br>
     <div class="adrow"><div class="box" role="checkbox" aria-checked="false" tabindex="0"></div><span>Messenger</span></div>
     <div class="adrow"><div class="box" role="checkbox" aria-checked="true" tabindex="0"></div><span>Instagram</span></div>
     <div class="adrow"><div class="box" role="checkbox" aria-checked="false" tabindex="0"></div><span>WhatsApp</span></div>`,
   budget: `
-    <label for="amount">Daily budget</label> <input id="amount" type="text" value="" aria-describedby="amtErr"><div id="amtErr" class="err">Budget must be at least INR 279.66</div>
+    <label for="amount">Daily budget</label> <input id="amount" type="text" value="" aria-describedby="amtError" aria-invalid="true"><div id="amtError" class="err">Budget must be at least INR 279.66</div>
     <label for="end">End date</label> <input id="end" type="text" value="">`,
 };
 const done = new Set();

@@ -424,6 +424,20 @@ await check('lazy sections: sweep renders them, unlabeled controls get names fro
   assert.match(f.text, /Daily budget/);
 });
 
+await check('form view: whole page in one call with summary, errors, required fields and sections', async () => {
+  await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor for form view');
+  const f = await tool('look', {form: true}, 'form view');
+  assert.ok(!f.isError, f.text);
+  assert.match(f.text, /Form view: \d+ fields, \d+ buttons\/links, 1 with errors, 1 required still empty/);
+  assert.match(f.text, /Errors:\n\s+e\d+ "Daily budget": Budget must be at least INR 279\.66/);
+  assert.match(f.text, /Required and empty: textbox "Website URL"/);
+  assert.match(f.text, /## Conversion location\ne\d+ textbox "Website URL" \*/, 'a bold div works as a section title');
+  assert.match(f.text, /## Budget & schedule/);
+  assert.match(f.text, /checkbox "WhatsApp"/);
+  const again = await tool('look', {form: true}, 'form view repeat');
+  assert.match(again.text, /^Unchanged since the previous look/);
+});
+
 await check('hidden tab: Sidekick shows it before reading and says so', async () => {
   await tool('open', {url: `${BASE}/adset.html`}, 'open ad set editor again');
   await panel.bringToFront();

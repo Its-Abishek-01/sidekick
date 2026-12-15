@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.10';
+const VERSION = '0.1.11';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -606,6 +606,7 @@ server.registerTool(
       max: z.number().optional().describe('Max elements to list (default 150).'),
       full: z.boolean().optional().describe('Show the full view even if nothing changed since the last look.'),
       sweep: z.boolean().optional().describe('Scroll through the page once first so lazily drawn sections render (automatic on Facebook/Meta; also shows a hidden tab).'),
+      form: z.boolean().optional().describe('Whole-page form view in ONE call: summary, errors, required-and-empty fields, open dialogs, then every field and button by section with value and error state. Scrolls through the page first (sweep) and ignores scope.'),
     },
   },
   tool('look', 30_000),

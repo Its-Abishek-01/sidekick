@@ -270,3 +270,9 @@ unusual custom widgets, iframes).
   `Page.captureScreenshot`. New fixture `test/fixture/adset.html` (lazy
   sections gated on visibility + scroll). 35/35. Next: (b) `form` view,
   (c) `set` fields by label, (d) locator memory + playbooks, (e) small fixes.
+- **2026-12-15 (17)** - Step (b), whole-page form view (v0.1.11). `look` with
+  `form:true` returns, in one call: summary, errors, required-and-empty
+  fields, open dialogs, then all fields/buttons by section (real headings,
+  `legend`, dialog titles, and bold short text lines as section titles).
+  Sweeps first. Fixture `adset.html` got a div-style section and a field
+  with an error; 36/36.

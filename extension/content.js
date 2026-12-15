@@ -406,7 +406,22 @@
   }
 
   // -------------------------------------------------------- collecting --
-  function collect({scope, viewportOnly = false, headings = true} = {}) {
+  // Section titles on sites that do not use real headings: a short bold line
+  // of text that is not a control (e.g. Meta's "Budget & schedule").
+  let headBudget = 0;
+  function headLike(el) {
+    if (el.childElementCount || headBudget <= 0) return false;
+    const raw = el.textContent || '';
+    if (raw.length < 3 || raw.length > 70) return false;
+    if (kindOf(el) || el.closest('button,a,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],label,option,select')) return false;
+    headBudget--;
+    const cs = getComputedStyle(el);
+    if (!(parseInt(cs.fontWeight, 10) >= 600 && parseFloat(cs.fontSize) >= 15) || !visibleBox(el)) return false;
+    return clean(el.innerText, 60);
+  }
+
+  function collect({scope, viewportOnly = false, headings = true, rich = false} = {}) {
+    if (rich) headBudget = 4000;
     const {roots, note, main, viewport} = resolveRoots(scope);
     const inView = viewportOnly || viewport;
     const items = [];
@@ -420,6 +435,20 @@
           const t = clean(el.innerText, 100);
           if (t && headings) items.push({head: '#'.repeat(Math.min(lvl, 4)) + ' ' + t});
           return;
+        }
+        if (rich) {
+          if (el.matches(MODAL_SEL) && visibleBox(el)) items.push({head: sectionLabel(el)});
+          else if (el.localName === 'legend' && visibleBox(el)) {
+            const t = clean(el.innerText, 80);
+            if (t) items.push({head: '## ' + t});
+            return;
+          } else {
+            const t = headLike(el);
+            if (t) {
+              items.push({head: '## ' + t});
+              return;
+            }
+          }
         }
         if (isDataTable(el) && visibleBox(el)) items.push({el, kind: 'table'});
         const kind = kindOf(el);
@@ -1366,6 +1395,31 @@
     quietFor: () => Math.round(performance.now() - lastMutation),
     settleInfo: () => ({quiet: Math.round(performance.now() - lastMutation), mut: mutN}),
     vis: () => ({state: document.visibilityState, focus: document.hasFocus()}),
+    // The whole page as one structured view: summary, errors, dialogs, then every
+    // field and button grouped by section, with value and error state.
+    form({max = 400} = {}) {
+      try {
+        const res = collect({scope: 'all', rich: true});
+        const lines = res.items.filter(i => i.line).map(i => i.line);
+        const fieldRe = /^\S+ (button|link|tab|menuitem|option|treeitem|table)\b/;
+        const fields = lines.filter(l => !fieldRe.test(l));
+        const buttons = lines.length - fields.length;
+        const errors = [];
+        for (const l of lines) {
+          const m = l.match(/^(\S+) \S+ "([^"]*)".* ⚠ "([^"]*)"/);
+          if (m) errors.push(`${m[1]} "${m[2]}": ${m[3]}`);
+        }
+        const emptyReq = fields.filter(l => / \* = ""/.test(l)).map(l => (l.match(/^(\S+) \S+ "([^"]*)"/) || [])[0]).filter(Boolean);
+        const dialogs = [...document.querySelectorAll(MODAL_SEL)].filter(visibleBox).map(d => sectionLabel(d));
+        const head = [`Form view: ${fields.length} fields, ${buttons} buttons/links${errors.length ? `, ${errors.length} with errors` : ''}${emptyReq.length ? `, ${emptyReq.length} required still empty` : ''}.`];
+        if (dialogs.length) head.push(`Open: ${dialogs.join(' ')}`);
+        if (errors.length) head.push('Errors:', ...errors.map(e => '  ' + e));
+        if (emptyReq.length) head.push(`Required and empty: ${emptyReq.map(x => x.replace(/^\S+ /, '')).join('; ')}`);
+        return {text: head.join('\n') + '\n\n' + render({items: res.items, note: res.note, outside: 0}, max), count: res.items.length, url: location.href};
+      } catch (e) {
+        return {error: e.message};
+      }
+    },
     // Scroll the page's main scroll container so lazily drawn sections render.
     // Driven step by step from the background script (no timers here).
     sweep({mode} = {}) {

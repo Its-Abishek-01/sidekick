@@ -687,7 +687,7 @@ function parseRef(ref) {
 
 // ------------------------------------------------------------- page views --
 
-async function pageView(tab, {scope, max} = {}) {
+async function pageView(tab, {scope, max, form} = {}) {
   const n = navState(tab.id);
   if (n.phase === 'start') await waitNav(tab.id, () => n.phase !== 'start', 15_000);
   tab = await chrome.tabs.get(tab.id);
@@ -698,7 +698,7 @@ async function pageView(tab, {scope, max} = {}) {
     if (r?.error) throw new Error(r.error);
     return `${header}\n${prefixRefs(r.text, frameId)}`;
   }
-  const frames = await callAllFrames(tab.id, 'look', [{scope, max}]);
+  const frames = await callAllFrames(tab.id, form ? 'form' : 'look', [form ? {max} : {scope, max}]);
   const main = frames.find(f => f.frameId === 0)?.result;
   if (!main) throw new Error('Could not read the page.');
   if (main.error) throw new Error(main.error);
@@ -1013,11 +1013,11 @@ const METHODS = {
     return {text: await pageView(tab)};
   },
 
-  async look({scope, max, sweep}, s) {
+  async look({scope, max, sweep, form}, s) {
     const tab = await currentTab(s);
-    setActivity(s, 'Looking at the page');
-    const note = await prepareTab(tab, {sweep});
-    return {text: note + (await pageView(tab, {scope, max}))};
+    setActivity(s, form ? 'Reading the whole form' : 'Looking at the page');
+    const note = await prepareTab(tab, {sweep: sweep ?? (form ? true : undefined)});
+    return {text: note + (await pageView(tab, {scope: form ? undefined : scope, max, form}))};
   },
 
   async act({steps, look}, s) {
