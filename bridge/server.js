@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.8';
+const VERSION = '0.1.9';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -413,6 +413,10 @@ function memoryHint(host) {
 
 // look/read replies that are identical to the previous one are replaced by a
 // one-line note (saves tokens on re-checks). full:true forces the full text.
+// Recent act batches (kept in memory only, with typed values) for undo and for
+// saving a workflow from what just worked.
+const lastActs = [];
+let suppressActLog = false;
 const lastReply = new Map();
 const SAME_MS = 10 * 60_000;
 const SLOW_MS = 6000;
@@ -440,6 +444,15 @@ async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
     } else {
       lastReply.set(key, {text: result.text, t: Date.now()});
     }
+  }
+  if (method === 'act' && !suppressActLog && Array.isArray(sendParams.steps)) {
+    lastActs.push({
+      steps: sendParams.steps.map(({files, ...x}) => x),
+      undo: result.undo || [],
+      irreversible: result.irreversible || [],
+      browser: conn.id,
+    });
+    if (lastActs.length > 20) lastActs.shift();
   }
   const host = maskedUrl(method, sendParams, result)?.host;
   const hint = host ? memoryHint(host) : '';
@@ -1020,6 +1033,130 @@ server.registerTool(
       if (append && fs.existsSync(file)) fs.appendFileSync(file, `\n${text}\n`);
       else fs.writeFileSync(file, text.endsWith('\n') ? text : `${text}\n`);
       return toContent({text: `Saved note "${n}" (${fs.statSync(file).size} bytes).`});
+    } catch (err) {
+      return errorContent(err);
+    }
+  },
+);
+
+// ---------------------------------------------------------------- workflows --
+// A workflow is a saved list of act steps, optionally with {{params}}, that runs
+// as ONE call. Stored in ~/.sidekick/workflows (this PC only).
+const WF_DIR = path.join(HOME, 'workflows');
+const RISKY_STEP = /\b(submit|pay|purchase|buy|place order|order|delete|remove|publish|send|confirm|approve|transfer|checkout|post)\b/i;
+const wfFile = n => path.join(WF_DIR, `${memName(n)}.json`);
+const riskySteps = steps => steps.filter(st => st.do === 'click' && RISKY_STEP.test(String(st.text || st.selector || '')));
+const actTimeout = steps => 30_000 + steps.reduce((t, x) => t + (x.timeout ?? (x.do === 'wait' ? (x.download ? 60_000 : 10_000) : 15_000)), 0);
+
+function placeholders(steps) {
+  return [...new Set([...JSON.stringify(steps).matchAll(/\{\{\s*([\w-]+)\s*\}\}/g)].map(m => m[1]))];
+}
+
+function substitute(steps, args = {}) {
+  const missing = placeholders(steps).filter(k => args[k] === undefined);
+  if (missing.length) throw new Error(`Missing args: ${missing.join(', ')}.`);
+  const fix = v => {
+    if (typeof v === 'string') {
+      const whole = v.match(/^\{\{\s*([\w-]+)\s*\}\}$/);
+      if (whole) return args[whole[1]];
+      return v.replace(/\{\{\s*([\w-]+)\s*\}\}/g, (_, k) => String(args[k]));
+    }
+    if (Array.isArray(v)) return v.map(fix);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fix(x)]));
+    return v;
+  };
+  return fix(steps);
+}
+
+async function runUndo() {
+  const idx = [...lastActs.keys()].reverse().find(i => lastActs[i].undo.length || lastActs[i].irreversible.length);
+  if (idx === undefined) return {text: 'Nothing to undo: no recent act step can be reversed.'};
+  const [entry] = lastActs.splice(idx, 1);
+  const notes = entry.irreversible.length ? `\nNot undone (cannot be reversed): ${entry.irreversible.join('; ')}.` : '';
+  if (!entry.undo.length) return {text: `Nothing could be reversed.${notes}`};
+  const steps = [...entry.undo].reverse();
+  suppressActLog = true;
+  try {
+    const r = await call('act', {steps}, actTimeout(steps));
+    return {...r, text: `Undid ${steps.length} step${steps.length > 1 ? 's' : ''} (field values and checkboxes restored, page navigation reversed).${notes}\n${r.text}`};
+  } finally {
+    suppressActLog = false;
+  }
+}
+
+server.registerTool(
+  'workflow',
+  {
+    description:
+      'Saved routines and undo. save: store act steps that worked as a named routine (steps, or fromLast: N recent act batches); use {{name}} in values that change. ' +
+      'run: replay a routine as ONE call (args fills {{name}}); routines with submit/pay/delete/publish-type clicks need approve:true. list, delete. ' +
+      'undo: reverse the last act batch where possible (restores typed values, checkboxes, back after goto); clicks and key presses cannot be undone and are listed.',
+    inputSchema: {
+      action: z.enum(['list', 'save', 'run', 'delete', 'undo']),
+      name: z.string().optional().describe('Routine name, e.g. "meta-daily-spend".'),
+      description: z.string().optional().describe('save: one line about what it does and where it starts.'),
+      steps: z.array(Step).optional().describe('save: the steps (same as act).'),
+      fromLast: z.number().optional().describe('save: take the steps of the last N act batches in this session.'),
+      args: z.record(z.union([z.string(), z.number(), z.boolean()])).optional().describe('run: values for {{name}} placeholders.'),
+      approve: z.boolean().optional().describe('run: the user approved the risky clicks in this routine.'),
+      browser: z.string().optional(),
+    },
+  },
+  async ({action, name, description, steps, fromLast, args, approve, browser}) => {
+    try {
+      if (action === 'undo') {
+        await pickConn(browser);
+        return toContent(await runUndo());
+      }
+      fs.mkdirSync(WF_DIR, {recursive: true});
+      if (action === 'list') {
+        const files = fs.readdirSync(WF_DIR).filter(f => f.endsWith('.json')).sort();
+        if (!files.length) return toContent({text: 'No saved routines yet.'});
+        return toContent({
+          text: files
+            .map(f => {
+              const w = JSON.parse(fs.readFileSync(path.join(WF_DIR, f), 'utf8'));
+              const ph = placeholders(w.steps);
+              return `${w.name} - ${w.description || ''} (${w.steps.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''})`;
+            })
+            .join('\n'),
+        });
+      }
+      const n = memName(name);
+      if (!n) throw new Error(`${action} needs "name".`);
+      if (action === 'delete') {
+        if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}".`);
+        fs.unlinkSync(wfFile(n));
+        return toContent({text: `Deleted routine "${n}".`});
+      }
+      if (action === 'save') {
+        let list = steps;
+        if (!list && fromLast) list = lastActs.slice(-fromLast).flatMap(a => a.steps);
+        if (!list?.length) throw new Error('save needs "steps" or "fromLast".');
+        list = list.map(({files, ...x}) => x);
+        const bad = secretLike(JSON.stringify(list));
+        if (bad) throw new Error(`Not saved: the steps look like they hold ${bad}. Use a {{param}} for it.`);
+        const w = {name: n, description: description || '', saved: new Date().toISOString(), steps: list};
+        fs.writeFileSync(wfFile(n), JSON.stringify(w, null, 2));
+        const risky = riskySteps(list);
+        const ph = placeholders(list);
+        return toContent({
+          text:
+            `Saved routine "${n}" (${list.length} steps${ph.length ? `; args: ${ph.join(', ')}` : ''}).` +
+            (risky.length ? ` It has risky clicks (${risky.map(x => x.text).join(', ')}): run will need approve:true.` : '') +
+            (!ph.length && list.some(x => x.do === 'fill') ? ' Typed values were saved as given; use {{name}} for any that change between runs.' : ''),
+        });
+      }
+      // run
+      if (!fs.existsSync(wfFile(n))) throw new Error(`No routine called "${n}". Use list.`);
+      const w = JSON.parse(fs.readFileSync(wfFile(n), 'utf8'));
+      const list = substitute(w.steps, args);
+      const risky = riskySteps(list);
+      if (risky.length && !approve) {
+        throw new Error(`Routine "${n}" clicks ${risky.map(x => `"${x.text}"`).join(', ')}. Ask the user, then run again with approve:true.`);
+      }
+      const r = await call('act', await prepareSteps({steps: list}), actTimeout(list), {browser});
+      return toContent({...r, text: `Routine "${n}":\n${r.text}`});
     } catch (err) {
       return errorContent(err);
     }

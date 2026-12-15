@@ -90,6 +90,7 @@ the same code. Then:
 | `open` | Open a URL in a Claude tab; returns the page view |
 | `look` | Compact page view: headings, errors, dialogs, every field/button as `e12 kind "name" = value` |
 | `act` | Batch of steps: `click`, `fill`, `check`, `uncheck`, `press`, `hover`, `focus`, `scroll`, `upload`, `wait`, `goto`, `back`, `reload` |
+| `workflow` | Saved routines and undo. `save` steps that worked (use `{{name}}` for values that change), `run` them as one call, `list`, `delete`; `undo` the last `act` batch (restores typed values and checkboxes, goes back after `goto`; clicks and key presses are listed as not undone). Routines with submit/pay/delete/publish-type clicks need `approve:true`. Stored in `~/.sidekick/workflows` |
 | `table` | Rows of a table or grid, scrolling through long lists that only draw visible rows (Ads Manager, dashboards). Pick `columns`, `filter` rows, or `saveTo` a CSV file |
 | `downloads` | `list` recent downloads, `wait` for one to finish (gives the file path), `read` a downloaded CSV/TXT/JSON |
 | `read` | Visible text of the page or a part of it |

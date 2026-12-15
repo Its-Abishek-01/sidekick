@@ -956,6 +956,8 @@ const METHODS = {
     let tab = await currentTab(s);
     const lines = [];
     const touched = new Set();
+    const undo = [];
+    const irreversible = [];
     let navigated = false;
     let failed = false;
     const opened = s.openedTabs.length;
@@ -995,6 +997,7 @@ const METHODS = {
         r = {ok: false, msg: String(e?.message || e)};
       }
       if (r.ref) touched.add(r.ref);
+      if (r.ok) recordUndo(step, r, undo, irreversible);
       lines.push(`${r.ok ? '✓' : r.sensitive ? '🔒' : '✗'} ${i + 1}. ${r.msg}`);
       addLog(s, r.ok ? 'claude' : 'err', `${r.ok ? '' : '✗ '}${r.msg}`);
 
@@ -1033,14 +1036,14 @@ const METHODS = {
     }
     if (navigated || look) {
       out += '\n\n' + (await pageView(tab));
-      return {text: out, isError: failed};
+      return {text: out, isError: failed, undo, irreversible};
     }
     const d = await callFrame(tab.id, 0, 'diff', [{touched: [...touched]}]).catch(() => null);
     out += `\n\nPage: ${tab.title} - ${tab.url}`;
     if (d) {
       if (d.added.length > 40) {
         out += `\nThe page changed a lot (${d.added.length} new elements):\n` + (await pageView(tab));
-        return {text: out, isError: failed};
+        return {text: out, isError: failed, undo, irreversible};
       }
       if (d.dialog) out += `\n${d.dialog}`;
       if (d.added.length) out += `\nNew:\n${d.added.join('\n')}`;
@@ -1049,7 +1052,7 @@ const METHODS = {
       if (d.msgs.length) out += `\nMessages: ${d.msgs.map(m => JSON.stringify(m)).join(' · ')}`;
       if (!d.dialog && !d.added.length && !d.changed.length && !d.gone && !d.msgs.length) out += '\nNo other visible changes.';
     }
-    return {text: out, isError: failed};
+    return {text: out, isError: failed, undo, irreversible};
   },
 
   async table({ref, text, selector, columns, filter, maxRows = 500, scroll = true}, s) {
@@ -1233,6 +1236,15 @@ const METHODS = {
     return {text};
   },
 };
+
+// What it takes to reverse a step that worked (kept only in the bridge's memory).
+function recordUndo(step, r, undo, irreversible) {
+  const where = {ref: step.ref, text: step.text, selector: step.selector, role: step.role};
+  if (step.do === 'fill' && r.prev !== undefined && r.prev !== step.value && String(r.prev) !== String(step.value)) undo.push({do: 'fill', ...where, value: r.prev});
+  else if ((step.do === 'check' || step.do === 'uncheck') && r.prev !== undefined && r.prev !== (step.do === 'check')) undo.push({do: step.do === 'check' ? 'uncheck' : 'check', ...where});
+  else if (step.do === 'goto') undo.push({do: 'back'});
+  else if (step.do === 'click' || step.do === 'press' || step.do === 'upload') irreversible.push(stepLabel(step));
+}
 
 function stepLabel(s) {
   const t = s.ref || (s.text ? JSON.stringify(s.text) : s.selector || '');

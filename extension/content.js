@@ -1160,6 +1160,19 @@
     return !/^(false|off|no|0|unchecked|)$/i.test(String(v ?? '').trim());
   }
 
+  // Value of a plain field before a fill, so the step can be undone later
+  // (text inputs, textareas, selects, checkboxes). Never for sensitive fields.
+  function prevOf(el) {
+    let x = el;
+    if (!kindOf(x) && x.querySelector) x = x.querySelector('input:not([type=hidden]),textarea,select') || x;
+    const k = kindOf(x);
+    if (!k || isSensitive(x, nameOf(x, k))) return undefined;
+    if (k === 'checkbox' || k === 'switch') return isChecked(x);
+    if (x.localName === 'select') return x.selectedOptions[0]?.text;
+    if ((x.localName === 'input' && !['file', 'password', 'hidden', 'radio', 'checkbox'].includes(x.type)) || x.localName === 'textarea') return x.value;
+    return undefined;
+  }
+
   function setChecked(el, want) {
     if (isChecked(el) === want) return `${describe(el)} already ${want ? 'on' : 'off'}`;
     const note = click(el);
@@ -1388,17 +1401,20 @@
           }
           case 'fill': {
             const e = need();
+            const prev = prevOf(e);
             if (s.trusted && kindOf(e) !== 'select') {
               const name = nameOf(e, kindOf(e));
               if (isSensitive(e, name)) throw Object.assign(new Error(`${describe(e)} is a sensitive field. Leave it for the user: use ask_user.`), {sensitive: true});
               setText(e, '', {blur: false});
               return {ok: true, trusted: {type: 'insertText', text: String(s.value ?? '')}, msg: `filled ${describe(e)} (trusted)`, ref: refOf(e)};
             }
-            return {ok: true, msg: await fill(e, s.value), ref: refOf(e)};
+            return {ok: true, msg: await fill(e, s.value), ref: refOf(e), prev};
           }
           case 'check':
-          case 'uncheck':
-            return {ok: true, msg: setChecked(need(), s.do === 'check'), ref: refOf(el)};
+          case 'uncheck': {
+            const prev = isChecked(need());
+            return {ok: true, msg: setChecked(el, s.do === 'check'), ref: refOf(el), prev};
+          }
           case 'press':
             if (!s.key) throw new Error('press needs "key".');
             if (s.trusted) {

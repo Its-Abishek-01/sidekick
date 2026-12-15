@@ -171,8 +171,8 @@ Done in v0.1.7: stage tagging of recorded events and a summary mapped onto this 
 ## v0.1.8 (2026-12-15): timing, tokens, history
 
 Bridge-side, so most of it needs only a new AI session (the panel part needs an
-extension reload). See README "Memory". Next: saved workflows, safe undo
-(needs the extension to return a field's previous value), `look` diff mode,
+extension reload). See README "Memory". v0.1.9 added the `workflow` tool
+(saved routines + undo; extension reload needed for undo data). Next: `look` diff mode,
 shorter tool descriptions, prefetch page view in `open`.
 
 ## Roadmap after that

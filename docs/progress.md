@@ -251,4 +251,10 @@ unusual custom widgets, iframes).
   ok/fail mark, totals line. Fixed tab-group colour race (orange is kept for
   "Claude" so another agent connecting first no longer takes it). Added e2e
   checks for history/report/stats and the unchanged-repeat note (32/32).
-  Not done yet: undo, saved workflows, look diff mode, trimmed tool descriptions.
+  Not done yet: look diff mode, trimmed tool descriptions.
+- **2026-12-15 (15)** - Saved workflows and undo (v0.1.9). New `workflow` tool
+  (save / run / list / delete / undo). Extension `act` now returns each fill's
+  and check's previous value and the list of steps that cannot be reversed;
+  the bridge keeps these in memory only (not on disk) for `undo`. Routines
+  live in `~/.sidekick/workflows`, take `{{param}}` values, run as one `act`
+  call, and refuse submit/pay/delete/publish-type clicks without `approve:true`.

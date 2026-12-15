@@ -406,6 +406,31 @@ await check('memory: history, report and stats show steps, timing and tokens', a
   assert.match(st.text, /By tool/);
 });
 
+await check('workflow: undo restores a typed value, save and run a routine with args', async () => {
+  await tool('open', {url: `${BASE}/index.html`}, 'open for workflow');
+  await tool('act', {steps: [{do: 'fill', text: 'App name', value: 'First name'}]}, 'fill first');
+  const a = await tool('act', {steps: [{do: 'fill', text: 'App name', value: 'Second name'}, {do: 'click', text: 'Cancel'}]}, 'fill second + click');
+  assert.ok(!a.isError, a.text);
+  const u = await tool('workflow', {action: 'undo'}, 'workflow undo');
+  assert.match(u.text, /Undid 1 step/);
+  assert.match(u.text, /Not undone.*click/);
+  const v = await tool('find', {query: 'App name'}, 'find after undo');
+  assert.match(v.text, /First name/);
+  const saved = await tool('workflow', {action: 'save', name: 'e2e-name', description: 'sets the app name', steps: [{do: 'fill', text: 'App name', value: '{{title}}'}]}, 'workflow save');
+  assert.match(saved.text, /args: title/);
+  const run = await tool('workflow', {action: 'run', name: 'e2e-name', args: {title: 'Routine name'}}, 'workflow run');
+  assert.ok(!run.isError, run.text);
+  const v2 = await tool('find', {query: 'App name'}, 'find after run');
+  assert.match(v2.text, /Routine name/);
+  const miss = await tool('workflow', {action: 'run', name: 'e2e-name'}, 'workflow run missing arg');
+  assert.ok(miss.isError && /Missing args: title/.test(miss.text));
+  await tool('workflow', {action: 'save', name: 'e2e-risky', steps: [{do: 'click', text: 'Publish to production'}]}, 'save risky');
+  const risky = await tool('workflow', {action: 'run', name: 'e2e-risky'}, 'run risky');
+  assert.ok(risky.isError && /approve:true/.test(risky.text));
+  await tool('workflow', {action: 'delete', name: 'e2e-name'}, 'delete');
+  await tool('workflow', {action: 'delete', name: 'e2e-risky'}, 'delete');
+});
+
 await check('look and read: an identical repeat is a one-line note, full:true forces the text', async () => {
   await tool('look', {full: true}, 'look prime');
   const same = await tool('look', {}, 'look repeat');
