@@ -1,4 +1,4 @@
-# Handoff - where Sidekick stands (2026-12-10)
+# Handoff - where Sidekick stands (2026-12-15, v0.1.24)
 
 Read this first if you are an AI (Claude, Codex, Cursor, Gemini, ...) picking
 up this project in a new session. Then `docs/progress.md` (status, gaps,
@@ -108,12 +108,13 @@ Delivery and Results. Meta's grid scrolls in an `overflow:hidden` div;
 fallback is in `geoNativeScroll(axis, dir, amount, hiddenToo)` (content.js)
 and `scrollGrid` (background.js).
 
-Next:
-1. Only 11 of 44 campaigns were read: find why the vertical loop stops
-   (maybe the same hidden scroller is needed for the y axis).
-2. Plain `fill` types twice into WhatsApp Web's message box; `trusted: true`
-   works. Find the cause.
-3. `test/agents.mjs` is flaky (about 1 in 3 runs, also before session 6): find why.
+Status of the old open bugs (session 31, 2026-12-15):
+1. "Only 11 of 44 campaigns": already fixed in session 9 (all 44 read). Nothing to do.
+2. Plain `fill` typed twice into WhatsApp Web: fixed in `setText` (content.js), commit
+   `c7bb209`; **still to verify on the real WhatsApp Web** (reload the extension, plain
+   `fill` into the message box, check the text appears once; if not, use `trusted: true`).
+3. `test/agents.mjs` flaky: not reproduced (4/4 passes). Raised the 800 ms "not paused"
+   limit to 4 s as the likely cause. If it fails again, note which check and the error.
 4. Project renamed to Sidekick (session 7): MCP id `sidekick`, slash command `/mcp__sidekick__browser`. Folder not renamed yet; user must re-register the MCP and reload the extension.
 
 ## Memory (bridge v0.1.6)

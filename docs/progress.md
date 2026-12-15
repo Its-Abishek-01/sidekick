@@ -89,8 +89,9 @@ unusual custom widgets, iframes).
 - Meta Ads Manager grid in Brave: the debugger mouse wheel never reaches the
   page (not understood yet), so sideways scrolling falls back to setting
   `scrollLeft` on Meta's overflow:hidden column box (see session log 5).
-  Only the first screen of campaigns (11 of 44) was read in the real check:
-  find out why the vertical loop stopped.
+  (The old "11 of 44 campaigns" problem was fixed in session 9.)
+- Plain `fill` typed twice into WhatsApp Web's message box: fixed in code
+  (session 31), not yet checked on the real site.
 - `act` `scroll` is still vertical only and synthetic (the debugger wheel
   is used only inside `table`).
 - Tool replies carry no timing, so per-step speed on real sites is not
@@ -396,3 +397,14 @@ unusual custom widgets, iframes).
   such steps. Fixture `review.html` + test; all e2e checks pass. Playbook
   `meta-adset-budget` v3 = Review tab, Edit within Budget, typed set; dates stay ask-first.
   Not yet run on the real page (needs extension reload and a new session).
+
+- **2026-12-15 (31)** - Open-bug pass (commit `c7bb209`). (1) "Only 11 of 44 campaigns":
+  already fixed in session 9 (all 44 read in Brave); the handoff was stale, no code change.
+  (2) `fill` typed twice in WhatsApp Web: probable cause is that the editor (Lexical) updates
+  its DOM after the event, so `setText` read the old text right after a successful
+  `execCommand('insertText')`, judged it failed, and ran the `textContent` fallback too.
+  `setText` now skips the fallback for contenteditable when `insertText` succeeded. NOT yet
+  verified on the real WhatsApp Web (needs extension reload). (3) `test/agents.mjs` flaky:
+  could not reproduce (4/4 passes, plus full `npm test`). Most likely cause is the 800 ms limit
+  on "Claude is not paused by Antigravity's pause" under load; raised to 4 s (a truly paused
+  agent blocks indefinitely, so the check still works). Cause unconfirmed; watch for repeats.
