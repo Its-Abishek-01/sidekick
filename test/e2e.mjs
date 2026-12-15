@@ -481,9 +481,14 @@ await check('learned locators: the second step on the same label uses the rememb
   const before = await fast();
   const a = await tool('act', {steps: [{do: 'click', text: 'Save draft'}, {do: 'set', fields: {Headline: 'One'}}]}, 'first click + set (learns)');
   assert.ok(!a.isError, a.text);
-  await sw.evaluate(() => new Promise(r => setTimeout(r, 1000))); // let the store flush
-  const stored = await sw.evaluate(async () => (await chrome.storage.local.get(null))['loc:127.0.0.1']);
-  const keys = Object.keys(stored || {});
+  const locFile = path.join(home, 'memory', 'locators', '127.0.0.1.json');
+  let stored;
+  for (let i = 0; i < 20 && !stored; i++) {
+    try {
+      stored = JSON.parse(fs.readFileSync(locFile, 'utf8'));
+    } catch {}
+  }
+  const keys = Object.keys(stored);
   assert.ok(keys.some(k => k.endsWith('|save draft|')), keys.join(', '));
   assert.ok(keys.some(k => k.endsWith('|headline|')), keys.join(', '));
   assert.ok(!JSON.stringify(stored).includes('One'), 'typed values are never stored');
@@ -491,11 +496,12 @@ await check('learned locators: the second step on the same label uses the rememb
   assert.ok(!b.isError, b.text);
   assert.match(b.text, /✓ Headline = "Two"/);
   assert.ok((await fast()) - before >= 2, 'both steps used remembered selectors');
-  // A stale selector falls back to the normal search.
-  await sw.evaluate(() => chrome.storage.local.set({'loc:127.0.0.1': {'/adset.html|save draft|': {sel: '#nope', t: Date.now()}}}));
-  await sw.evaluate(() => locCache.clear());
+  // A stale selector falls back to the normal search, then is replaced by the right one.
+  const key = Object.keys(stored).find(k => k.endsWith('|save draft|'));
+  fs.writeFileSync(locFile, JSON.stringify({[key]: {sel: '#nope', t: '2026-01-01'}}));
   const c = await tool('act', {steps: [{do: 'click', text: 'Save draft'}]}, 'stale selector falls back');
   assert.ok(!c.isError, c.text);
+  assert.equal(JSON.parse(fs.readFileSync(locFile, 'utf8'))[key].sel, '#saveDraft', 'the right selector replaced the stale one');
 });
 
 await check('playbook: sections, ask-first steps are skipped and listed, then included on request', async () => {
@@ -508,6 +514,7 @@ await check('playbook: sections, ask-first steps are skipped and listed, then in
   ];
   const saved = await tool('workflow', {action: 'save', name: 'e2e-playbook', description: 'ad set basics', site: '127.0.0.1', steps}, 'save playbook');
   assert.match(saved.text, /for 127\.0\.0\.1.*1 ask-first/);
+  assert.ok(fs.existsSync(path.join(home, 'memory', 'playbooks', 'e2e-playbook.json')), 'playbooks are stored next to the notes');
   const list = await tool('workflow', {action: 'list', site: '127.0.0.1'}, 'list for site');
   assert.match(list.text, /e2e-playbook \[127\.0\.0\.1\].*1 ask-first/);
   const show = await tool('workflow', {action: 'show', name: 'e2e-playbook'}, 'show');

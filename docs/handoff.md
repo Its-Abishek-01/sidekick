@@ -175,7 +175,7 @@ extension reload). See README "Memory". v0.1.9 added the `workflow` tool
 (saved routines + undo; extension reload needed for undo data). Next: `look` diff mode,
 shorter tool descriptions, prefetch page view in `open`.
 
-## Ads Manager editor work (v0.1.13 done: steps a, b, c and d)
+## Ads Manager editor work (v0.1.15 done: steps a-e; playbooks + locators live in the memory repo)
 
 Plan from the user's Meta WhatsApp-ad run: (a) hidden tab + lazy sweep + names
 for unlabeled controls [done]; (b) one full-page `form` view (`look form:true`)

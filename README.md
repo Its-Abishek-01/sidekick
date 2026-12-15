@@ -93,7 +93,7 @@ the same code. Then:
 | `act` step `set` | `{do:"set", fields:{"Budget type":"Lifetime budget","Daily budget":"400","End date":"2026-12-30","End time":"6:30 PM","Messenger":true}}` fills many fields by label in one step: text, select, custom dropdown/combobox, radio group, checkbox, time (native or segmented hour/minute/AM-PM inputs) and date (converted to the field's own format, e.g. mm/dd/yyyy). Prefix a section to disambiguate (`"Budget & schedule > Daily budget"`); an ambiguous label is reported with its sections. The reply lists each field's **saved value** and any **validation error** (`⚠ Daily budget = "100" - Budget must be at least INR 279.66`); one failed field does not stop the others; sensitive fields are skipped (`🔒`). `workflow undo` restores the previous values |
 | `look` with `form:true` | The whole page in ONE call: a summary line (fields, buttons, how many have errors, how many required fields are empty), the errors, open dialogs, then every field and button grouped by section with its type, current value and error state. Scrolls through the page first (sweep) and also finds section titles that are bold text instead of real headings (Meta's "Budget & schedule"). A repeat with nothing changed returns one line |
 | `look` / `read` / `find` `sweep` | Pages like Meta Ads Manager draw sections only while the tab is visible and scrolled into view. Before reading, Sidekick checks the tab: if it is in the background it makes it render (focus emulation first, otherwise brings the tab to the front) and says so. `sweep:true` also scrolls through the page once so lazy sections are drawn (automatic on facebook.com). Controls with no accessible name are named from the text right after them or from their row (`checkbox "Messenger"`, `button "Edit" (row: "Summer Villas")`, `button "(no label) Summer Villas"`). Screenshots of background tabs go through the debugger, so they are no longer stale |
-| `workflow` | Per-site playbooks and undo. `save` steps that worked (use `{{name}}` for values that change; group them with `section`; mark optional or risky items with `ask: "why"`), `show`, `list` (optionally for a `site`), `delete`, and `run` (all as one `act` per section, `args` fill the `{{name}}`s, `sections` runs only some). Steps marked `ask` are **skipped and listed** until the user says yes, then `include:["reason"]` or `"all"` runs them. Clicks that look like submit/pay/delete/publish need `approve:true`. Opening a site that has routines mentions them. `undo` reverses the last `act` batch (typed values, checkboxes, back after `goto`; clicks and key presses are listed as not undone). Stored in `~/.sidekick/workflows`; values are saved as given, so use `{{name}}` for anything personal |
+| `workflow` | Per-site playbooks and undo. `save` steps that worked (use `{{name}}` for values that change; group them with `section`; mark optional or risky items with `ask: "why"`), `show`, `list` (optionally for a `site`), `delete`, and `run` (all as one `act` per section, `args` fill the `{{name}}`s, `sections` runs only some). Steps marked `ask` are **skipped and listed** until the user says yes, then `include:["reason"]` or `"all"` runs them. Clicks that look like submit/pay/delete/publish need `approve:true`. Opening a site that has routines mentions them. `undo` reverses the last `act` batch (typed values, checkboxes, back after `goto`; clicks and key presses are listed as not undone). Stored as `playbooks/<name>.json` next to your notes (`~/.sidekick/memory`, so a private memory repo versions them); values are saved as given, so use `{{name}}` for anything personal |
 | `table` | Rows of a table or grid, scrolling through long lists that only draw visible rows (Ads Manager, dashboards). Pick `columns`, `filter` rows, or `saveTo` a CSV file |
 | `downloads` | `list` recent downloads, `wait` for one to finish (gives the file path), `read` a downloaded CSV/TXT/JSON |
 | `read` | Visible text of the page or a part of it |
@@ -139,12 +139,14 @@ the browser's "debugging this browser" bar may flash; asking for only the
 ## Learned locators
 
 When a step finds a control by its text or label (`click`, `check`, `set` ...),
-Sidekick remembers a stable selector for it (id, `data-testid`, `name` or
-`aria-label`) per site, page pattern and label, in the browser's extension
-storage (labels and selectors only, never typed values; 300 per site). The next
-step with the same label tries that selector first and checks that the name still
-matches, so repeat steps skip the page-wide search; if the page changed, it falls
-back to the normal search and learns the new one.
+the extension reports a stable selector for it (id, `data-testid`, `name` or
+`aria-label`). The bridge keeps these per site in `locators/<host>.json` next to
+your notes (labels and selectors only, never typed values; 300 per site), and
+sends them back with later `act` calls as hints. A step with a known label tries
+the hint first and checks that the name still matches, so repeat steps skip the
+page-wide search; if the page changed, it falls back to the normal search and the
+new selector replaces the old one. Because the bridge owns the file, what one
+browser learns helps Chrome, Edge and Brave alike, and you can read or edit it.
 
 ## Memory
 

@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.14';
+const VERSION = '0.1.15';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -29,6 +29,11 @@ const EXPLICIT_NAME = (argValue('--name') || process.env.SIDEKICK_NAME || proces
 // before: carry its folder over once so existing browsers stay paired.
 const HOME = process.env.SIDEKICK_HOME || process.env.WEB_PILOT_HOME || path.join(os.homedir(), '.sidekick');
 const MEMORY_DIR = path.join(HOME, 'memory');
+// Playbooks and learned locators live next to the notes, so one private repo
+// (the memory repo) versions and backs up everything Sidekick knows about sites.
+const WF_DIR = path.join(MEMORY_DIR, 'playbooks');
+const LOC_DIR = path.join(MEMORY_DIR, 'locators');
+const LOC_MAX = 300;
 const LEGACY_HOME = path.join(os.homedir(), '.web-pilot');
 if (!process.env.SIDEKICK_HOME && !process.env.WEB_PILOT_HOME && !fs.existsSync(HOME) && fs.existsSync(LEGACY_HOME)) {
   try {
@@ -421,7 +426,6 @@ function memoryHint(host) {
       const line = head.match(/^sites:\s*(.+)$/im);
       if (line && line[1].split(/[,\s]+/).some(h => h && (host === h || host.endsWith('.' + h)))) names.push(f.slice(0, -3));
     }
-    hintedHosts.add(host);
     let flows = [];
     try {
       flows = fs.readdirSync(WF_DIR).filter(f => f.endsWith('.json')).map(f => JSON.parse(fs.readFileSync(path.join(WF_DIR, f), 'utf8'))).filter(w => w.site && (host === w.site || host.endsWith('.' + w.site))).map(w => w.name);
@@ -429,11 +433,60 @@ function memoryHint(host) {
     const parts = [];
     if (names.length) parts.push(`Notes exist for ${host}: ${names.join(', ')}. Read them first with the memory tool (action "read").`);
     if (flows.length) parts.push(`Saved routines for ${host}: ${flows.join(', ')} (workflow tool: show, then run).`);
-    return parts.length ? `\n\n[Sidekick memory] ${parts.join(' ')}` : '';
+    if (!parts.length) return '';
+    hintedHosts.add(host); // mention each site once, and only once something exists for it
+    return `\n\n[Sidekick memory] ${parts.join(' ')}`;
   } catch {
     return '';
   }
 }
+
+// ---- learned locators: label -> stable selector, per host, in the memory repo.
+// Written by the bridge from what the extension reports, sent back as hints.
+const locFile = host => path.join(LOC_DIR, `${String(host).toLowerCase().replace(/[^a-z0-9.-]/g, '_')}.json`);
+function readLoc(host) {
+  try {
+    return JSON.parse(fs.readFileSync(locFile(host), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+function hintsFor(host, pagePath) {
+  const out = {};
+  for (const [k, v] of Object.entries(readLoc(host))) if (k.startsWith(pagePath + '|')) out[k] = v.sel;
+  return out;
+}
+function saveLearned(list) {
+  try {
+    const byHost = new Map();
+    for (const e of list) if (e?.host && e.key && e.sel) (byHost.get(e.host) || byHost.set(e.host, []).get(e.host)).push(e);
+    fs.mkdirSync(LOC_DIR, {recursive: true});
+    for (const [host, items] of byHost) {
+      const store = readLoc(host);
+      let changed = false;
+      for (const e of items) {
+        if (store[e.key]?.sel === e.sel) continue;
+        store[e.key] = {sel: e.sel, t: new Date().toISOString().slice(0, 10)};
+        changed = true;
+      }
+      if (!changed) continue;
+      const keep = Object.entries(store).sort((a, b) => String(b[1].t).localeCompare(String(a[1].t))).slice(0, LOC_MAX);
+      fs.writeFileSync(locFile(host), JSON.stringify(Object.fromEntries(keep.sort((a, b) => a[0].localeCompare(b[0]))), null, 1) + '\n');
+    }
+  } catch {}
+}
+
+// Playbooks used to live in ~/.sidekick/workflows: move them next to the notes.
+(function migrateWorkflows() {
+  try {
+    const old = path.join(HOME, 'workflows');
+    if (!fs.existsSync(old)) return;
+    fs.mkdirSync(WF_DIR, {recursive: true});
+    for (const f of fs.readdirSync(old).filter(x => x.endsWith('.json'))) {
+      if (!fs.existsSync(path.join(WF_DIR, f))) fs.renameSync(path.join(old, f), path.join(WF_DIR, f));
+    }
+  } catch {}
+})();
 
 // look/read replies that are identical to the previous one are replaced by a
 // one-line note (saves tokens on re-checks). full:true forces the full text.
@@ -449,6 +502,10 @@ const NO_SLOW_NOTE = new Set(['ask_user', 'table', 'downloads', 'status']);
 async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
   const conn = await pickConn(browser);
   const {full, ...sendParams} = params;
+  if (method === 'act' && lastWhere?.host) {
+    const map = hintsFor(lastWhere.host, lastWhere.path);
+    if (Object.keys(map).length) sendParams.loc = {host: lastWhere.host, map};
+  }
   const t0 = Date.now();
   let result;
   try {
@@ -458,6 +515,11 @@ async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
     throw err;
   }
   const ms = Date.now() - t0;
+  if (result.learned) {
+    saveLearned(result.learned);
+    delete result.learned;
+  }
+  delete sendParams.loc;
   result.browser = displayName(conn);
   recordTrail(method, sendParams, result, null, ms);
   if ((method === 'look' || method === 'read') && typeof result.text === 'string' && !result.isError) {
@@ -1098,7 +1160,6 @@ server.registerTool(
 // ---------------------------------------------------------------- workflows --
 // A workflow is a saved list of act steps, optionally with {{params}}, that runs
 // as ONE call. Stored in ~/.sidekick/workflows (this PC only).
-const WF_DIR = path.join(HOME, 'workflows');
 const RISKY_STEP = /\b(submit|pay|purchase|buy|place order|order|delete|remove|publish|send|confirm|approve|transfer|checkout|post)\b/i;
 const wfFile = n => path.join(WF_DIR, `${memName(n)}.json`);
 const riskySteps = steps => steps.filter(st => st.do === 'click' && RISKY_STEP.test(String(st.text || st.selector || '')));

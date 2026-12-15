@@ -1028,12 +1028,13 @@ const METHODS = {
     return {text: note + (await pageView(tab, {scope: form ? undefined : scope, max, form}))};
   },
 
-  async act({steps, look}, s) {
+  async act({steps, look, loc}, s) {
     let tab = await currentTab(s);
     const lines = [];
     const touched = new Set();
     const undo = [];
     const irreversible = [];
+    const learned = [];
     let navigated = false;
     let failed = false;
     const opened = s.openedTabs.length;
@@ -1067,8 +1068,8 @@ const METHODS = {
           r = w.item ? {ok: w.ok, msg: describeDownload(w.item)} : {ok: false, msg: 'No download started.'};
           if (w.item) s.seenDownloads.add(w.item.id);
         } else {
-          r = await runStep(tab, await withHints(tab, step));
-          if (r.ok) learnLocators(tab, step, r).catch(() => {});
+          r = await runStep(tab, await withHints(tab, step, loc));
+          if (r.ok) await learnLocators(tab, r, learned);
           if (r.fast) {
             const st = (s.stats ||= {calls: 0, ms: 0, err: 0, since: Date.now()});
             st.fast = (st.fast || 0) + 1;
@@ -1131,14 +1132,14 @@ const METHODS = {
     }
     if (navigated || look) {
       out += '\n\n' + (await pageView(tab));
-      return {text: out, isError: failed, undo, irreversible};
+      return {text: out, isError: failed, undo, irreversible, learned};
     }
     const d = await callFrame(tab.id, 0, 'diff', [{touched: [...touched]}]).catch(() => null);
     out += `\n\nPage: ${tab.title} - ${tab.url}`;
     if (d) {
       if (d.added.length > 40) {
         out += `\nThe page changed a lot (${d.added.length} new elements):\n` + (await pageView(tab));
-        return {text: out, isError: failed, undo, irreversible};
+        return {text: out, isError: failed, undo, irreversible, learned};
       }
       if (d.dialog) out += `\n${d.dialog}`;
       if (d.added.length) out += `\nNew:\n${d.added.join('\n')}`;
@@ -1147,7 +1148,7 @@ const METHODS = {
       if (d.msgs.length) out += `\nMessages: ${d.msgs.map(m => JSON.stringify(m)).join(' · ')}`;
       if (!d.dialog && !d.added.length && !d.changed.length && !d.gone && !d.msgs.length) out += '\nNo other visible changes.';
     }
-    return {text: out, isError: failed, undo, irreversible};
+    return {text: out, isError: failed, undo, irreversible, learned};
   },
 
   async table({ref, text, selector, columns, filter, maxRows = 500, scroll = true}, s) {
@@ -1372,12 +1373,10 @@ function stepLabel(s) {
 
 // ---- learned locators ------------------------------------------------------
 // After a text/label step finds a control, its stable CSS selector (id,
-// data-testid, name, aria-label) is remembered per site + page pattern + label,
-// and tried first next time. The page script verifies the name, so a stale
-// selector just falls back to the normal search. Only labels and selectors are
-// stored, never typed values.
-const locCache = new Map(); // host -> {key: {sel, t}}
-const LOC_MAX = 300;
+// data-testid, name, aria-label) is reported to the bridge, which keeps it per
+// site in the memory repo and sends it back as a hint (`loc`) with later acts.
+// The page script verifies the name, so a stale selector just falls back to the
+// normal search. Only labels and selectors travel, never typed values.
 const ID_SEG = /^(\d{4,}|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f-]{20,})$/i;
 const locLabel = x => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -1390,56 +1389,33 @@ function locWhere(url) {
     return null;
   }
 }
-async function locStore(host) {
-  if (!locCache.has(host)) {
-    const r = await chrome.storage.local.get('loc:' + host).catch(() => ({}));
-    locCache.set(host, r['loc:' + host] || {});
-  }
-  return locCache.get(host);
-}
-let locTimer = null;
-const locDirty = new Set();
-function locSaved(host) {
-  locDirty.add(host);
-  clearTimeout(locTimer);
-  locTimer = setTimeout(async () => {
-    for (const h of locDirty) {
-      const store = locCache.get(h) || {};
-      const keep = Object.entries(store).sort((a, b) => b[1].t - a[1].t).slice(0, LOC_MAX);
-      await chrome.storage.local.set({['loc:' + h]: Object.fromEntries(keep)}).catch(() => {});
-    }
-    locDirty.clear();
-  }, 800);
-}
 
-async function withHints(tab, step) {
+async function withHints(tab, step, loc) {
+  if (!loc?.map) return step;
   const needsText = step.text && !step.ref && !step.selector && step.do !== 'wait' && step.do !== 'goto';
   if (!needsText && !(step.do === 'set' && step.fields)) return step;
   const cur = await chrome.tabs.get(tab.id).catch(() => tab);
   const w = locWhere(cur.url);
-  if (!w) return step;
-  const store = await locStore(w.host);
+  if (!w || w.host !== loc.host) return step;
   if (step.do === 'set') {
     const hints = {};
     for (const label of Object.keys(step.fields)) {
-      const e = store[`${w.path}|${locLabel(label)}|`];
-      if (e) hints[label] = e.sel;
+      const sel = loc.map[`${w.path}|${locLabel(label)}|`];
+      if (sel) hints[label] = sel;
     }
     return Object.keys(hints).length ? {...step, hints} : step;
   }
-  const e = store[`${w.path}|${locLabel(step.text)}|${step.role || ''}`];
-  return e ? {...step, hint: e.sel} : step;
+  const sel = loc.map[`${w.path}|${locLabel(step.text)}|${step.role || ''}`];
+  return sel ? {...step, hint: sel} : step;
 }
 
-async function learnLocators(tab, step, r) {
+async function learnLocators(tab, r, learned) {
   if (!r.learn && !r.learnFields?.length) return;
   const cur = await chrome.tabs.get(tab.id).catch(() => tab);
   const w = locWhere(cur.url);
   if (!w) return;
-  const store = await locStore(w.host);
-  if (r.learn) store[`${w.path}|${locLabel(r.learn.text)}|${r.learn.role || ''}`] = {sel: r.learn.sel, t: Date.now()};
-  for (const f of r.learnFields || []) store[`${w.path}|${locLabel(f.label)}|`] = {sel: f.sel, t: Date.now()};
-  locSaved(w.host);
+  if (r.learn) learned.push({host: w.host, key: `${w.path}|${locLabel(r.learn.text)}|${r.learn.role || ''}`, sel: r.learn.sel});
+  for (const f of r.learnFields || []) learned.push({host: w.host, key: `${w.path}|${locLabel(f.label)}|`, sel: f.sel});
 }
 
 async function runStep(tab, s) {

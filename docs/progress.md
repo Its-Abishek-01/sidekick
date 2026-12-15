@@ -308,3 +308,10 @@ unusual custom widgets, iframes).
   extension no longer has it; the hello message lists running call ids), and
   the extension keeps a finished answer until it can send it. e2e: dropped
   socket during `ask_user`, aliases; 41/41.
+- **2026-12-15 (21)** - Playbooks and locators move to the memory repo (v0.1.15).
+  Playbooks: `~/.sidekick/memory/playbooks/<name>.json` (old
+  `~/.sidekick/workflows` files are moved there at startup). Locators: owned by
+  the bridge, `memory/locators/<host>.json`; the bridge adds `loc` (host + hints
+  for the current page pattern) to `act`, the extension returns `learned`
+  entries instead of using chrome.storage, so all browsers share them. Notes
+  hint fix: a site is only marked as "hinted" once something exists for it.
