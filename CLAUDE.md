@@ -50,6 +50,11 @@ and start a new Claude Code session for bridge changes.
   `chrome-extension://` origins plus the pairing code; no bot-detection or
   CAPTCHA workarounds.
 - When more than one browser is connected, never guess which one to use.
+- **Save what you learn on websites, without being asked:** on a known site
+  read `memory` and `workflow` first. After finishing any task on a site, save
+  a short general memory note (first line `sites: host`) and a workflow for the
+  flow that worked, with `ask` on spend / publish / send steps. Never store
+  passwords, codes, card or ID numbers.
 - **Recorder is a separate, opt-in mode (not Claude acting):** "Record my work"
   is off by default and after every browser restart; only on allowlisted sites
   (default adsmanager.facebook.com, business.facebook.com); only real user input
