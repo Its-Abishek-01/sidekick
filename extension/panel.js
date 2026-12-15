@@ -143,8 +143,16 @@ function render(s) {
   const nNotes = active?.notes || 0;
   $('pending').textContent = nNotes ? `${nNotes} note${nNotes > 1 ? 's' : ''} waiting - ${agent} sees ${nNotes > 1 ? 'them' : 'it'} at its next step` : '';
 
+  const st = active?.stats;
+  const statsEl = $('stats');
+  statsEl.hidden = !st?.calls;
+  if (st?.calls) {
+    const fmt = ms => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+    statsEl.textContent = `${st.calls} step${st.calls > 1 ? 's' : ''} · ${fmt(st.ms)} total · avg ${fmt(Math.round(st.ms / st.calls))}${st.err ? ` · ${st.err} failed` : ''}`;
+  }
+
   const showTags = sessions.length > 1;
-  const logKey = `${showTags}:${s.log.length}:${s.log[s.log.length - 1]?.t || 0}`;
+  const logKey = `${showTags}:${s.log.length}:${s.log[s.log.length - 1]?.t || 0}:${s.log.reduce((n, e) => n + (e.ms != null ? 1 : 0), 0)}`;
   if (logKey !== lastLogKey) {
     lastLogKey = logKey;
     const log = $('log');
@@ -166,6 +174,12 @@ function render(s) {
         }
         text.append(document.createTextNode((e.kind === 'you' ? 'You: ' : e.kind === 'ask' ? 'Needs you: ' : '') + e.text));
         div.append(time, text);
+        if (e.ms != null) {
+          const ms = document.createElement('span');
+          ms.className = 'ms ' + (e.ok ? 'ok' : 'bad') + (e.ms > 6000 ? ' slow' : '');
+          ms.textContent = e.ms >= 1000 ? `${(e.ms / 1000).toFixed(1)}s` : `${e.ms}ms`;
+          div.append(ms);
+        }
         return div;
       }),
     );

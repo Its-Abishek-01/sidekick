@@ -243,3 +243,12 @@ unusual custom widgets, iframes).
   the user: the API stays read-only (no `ads_management` token); ad work is
   browser-only and suggest-only. Rate limits: a new dev-mode app has a low quota
   (error 4), so one run per hour with pauses.
+- **2026-12-15 (14)** - Speed/token/history pass (v0.1.8). Bridge `call()`
+  times every call and estimates reply tokens; both go into the trail and an
+  in-memory run log. New `memory` actions `history`, `report`, `stats`.
+  Identical `look`/`read` repeats return one line (`full:true` forces text).
+  Replies slower than 6 s end with "(took Ns)". Side panel: per-step time and
+  ok/fail mark, totals line. Fixed tab-group colour race (orange is kept for
+  "Claude" so another agent connecting first no longer takes it). Added e2e
+  checks for history/report/stats and the unchanged-repeat note (32/32).
+  Not done yet: undo, saved workflows, look diff mode, trimmed tool descriptions.

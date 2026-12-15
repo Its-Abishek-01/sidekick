@@ -160,6 +160,7 @@ function broadcast() {
           conn: s.conn,
           paused: s.paused,
           activity: s.activity,
+          stats: s.stats,
           notes: s.notes.length + s.notesSent,
           ask: s.ask,
           claudeHere: s.claudeHere,
@@ -206,7 +207,9 @@ async function assignGroup(s, newAgent) {
   const nextColor =
     nextTitle === 'Claude' && !usedColors.has('orange')
       ? 'orange'
-      : GROUP_COLORS.find(c => !usedColors.has(c)) || GROUP_COLORS[others.length % GROUP_COLORS.length];
+      : GROUP_COLORS.find(c => !usedColors.has(c) && (c !== 'orange' || nextTitle === 'Claude')) ||
+        GROUP_COLORS.find(c => !usedColors.has(c)) ||
+        GROUP_COLORS[others.length % GROUP_COLORS.length];
 
   const oldTitle = s.groupTitle;
   const oldColor = s.groupColor;
@@ -415,6 +418,7 @@ function handleCall(s, msg) {
 async function runCall(s, {id, method, params}) {
   await ready;
   let result;
+  const t0 = Date.now();
   try {
     const fn = METHODS[method];
     if (!fn) throw new Error(`Unknown method ${method}`);
@@ -423,6 +427,22 @@ async function runCall(s, {id, method, params}) {
   } catch (e) {
     result = {text: String(e?.message || e), isError: true};
     addLog(s, 'err', result.text.split('\n')[0]);
+  }
+  const ms = Date.now() - t0;
+  const st = (s.stats ||= {calls: 0, ms: 0, err: 0, since: Date.now()});
+  if (method !== 'ask_user' && method !== 'status') {
+    st.calls++;
+    st.ms += ms;
+    if (result.isError) st.err++;
+    // Attach the duration and outcome to this call's log line.
+    for (let i = state.log.length - 1; i >= 0 && state.log[i].t >= t0 - 50; i--) {
+      const e = state.log[i];
+      if ((e.kind === 'claude' || e.kind === 'err') && e.port === s.port && e.ms == null) {
+        e.ms = ms;
+        e.ok = !result.isError;
+        break;
+      }
+    }
   }
   setActivity(s, s.paused ? 'Paused' : `Idle - waiting for ${s.agent}`);
   send(s, {type: 'result', id, result});

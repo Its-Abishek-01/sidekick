@@ -397,6 +397,26 @@ await check('memory: save refuses secrets, accepts a general note, hints on a kn
   assert.doesNotMatch(o2.text, /\[Sidekick memory\]/, 'hint only once per site');
 });
 
+await check('memory: history, report and stats show steps, timing and tokens', async () => {
+  const h = await tool('memory', {action: 'history', limit: 10}, 'memory history');
+  assert.match(h.text, /ok\s+\w+.* \d+(ms|\.\ds) ~\d+tok/);
+  const r = await tool('memory', {action: 'report'}, 'memory report');
+  assert.match(r.text, /Session report: \d+ calls/);
+  const st = await tool('memory', {action: 'stats'}, 'memory stats');
+  assert.match(st.text, /By tool/);
+});
+
+await check('look and read: an identical repeat is a one-line note, full:true forces the text', async () => {
+  await tool('look', {full: true}, 'look prime');
+  const same = await tool('look', {}, 'look repeat');
+  assert.match(same.text, /^Unchanged since the previous look/);
+  const full = await tool('look', {full: true}, 'look full');
+  assert.doesNotMatch(full.text, /^Unchanged/);
+  await tool('read', {full: true}, 'read prime');
+  const r2 = await tool('read', {}, 'read repeat');
+  assert.match(r2.text, /^Unchanged since the previous read/);
+});
+
 await check('recorder: opt-in, allowlisted, keeps clicks and safe values only', async () => {
   const events = () => sw.evaluate(() => rec.events);
   await panel.bringToFront();

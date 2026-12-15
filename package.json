@@ -1,6 +1,6 @@
 {
   "name": "sidekick-mcp",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Fast AI browser control for Claude Code: Chrome extension + side panel + MCP bridge",
   "main": "bridge/server.js",
   "scripts": {

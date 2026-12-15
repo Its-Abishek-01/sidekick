@@ -13,7 +13,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {WebSocketServer} from 'ws';
 import * as z from 'zod';
 
-const VERSION = '0.1.7';
+const VERSION = '0.1.8';
 const BASE_PORT = 17345;
 // A fresh session waits this long for the extension to find the bridge (it
 // probes every few seconds), so the user never has to scan or reload.
@@ -370,16 +370,24 @@ function maskedUrl(method, params, result) {
   }
 }
 
-function recordTrail(method, params, result, err) {
+// In-memory log of this session (richer than the file trail), used by the
+// history / report / stats actions of the memory tool.
+const runLog = [];
+const SESSION_START = Date.now();
+const estTokens = result => Math.ceil(String(result?.text || '').length / 4) + (result?.image ? 1200 : 0);
+
+function recordTrail(method, params, result, err, ms = 0) {
   try {
     const where = maskedUrl(method, params, result);
     if (!where) return;
-    const entry = {t: new Date().toISOString(), tool: method, ...where, ok: !err};
+    const entry = {t: new Date().toISOString(), tool: method, ...where, ok: !err && !result?.isError, ms, tok: estTokens(result)};
     if (method === 'act' && Array.isArray(params?.steps)) {
       // Step kind and the visible label of the target; never the typed value.
       entry.steps = params.steps.slice(0, 12).map(s => ({do: s.do, target: String(s.text || s.key || '').slice(0, 40)}));
     }
-    if (err) entry.err = String(err.message || err).replace(/\d{5,}/g, '#').slice(0, 160);
+    if (err || result?.isError) entry.err = String(err?.message || err || result?.text || '').replace(/\d{5,}/g, '#').slice(0, 160);
+    runLog.push(entry);
+    if (runLog.length > 1000) runLog.shift();
     fs.mkdirSync(TRAIL_DIR, {recursive: true});
     fs.appendFileSync(path.join(TRAIL_DIR, `${entry.t.slice(0, 10)}.jsonl`), JSON.stringify(entry) + '\n');
   } catch {}
@@ -403,20 +411,40 @@ function memoryHint(host) {
   }
 }
 
+// look/read replies that are identical to the previous one are replaced by a
+// one-line note (saves tokens on re-checks). full:true forces the full text.
+const lastReply = new Map();
+const SAME_MS = 10 * 60_000;
+const SLOW_MS = 6000;
+const NO_SLOW_NOTE = new Set(['ask_user', 'table', 'downloads', 'status']);
+
 async function call(method, params = {}, timeoutMs = 90_000, {browser} = {}) {
   const conn = await pickConn(browser);
+  const {full, ...sendParams} = params;
+  const t0 = Date.now();
   let result;
   try {
-    result = (await callConn(conn, method, params, timeoutMs)) || {};
+    result = (await callConn(conn, method, sendParams, timeoutMs)) || {};
   } catch (err) {
-    recordTrail(method, params, null, err);
+    recordTrail(method, sendParams, null, err, Date.now() - t0);
     throw err;
   }
+  const ms = Date.now() - t0;
   result.browser = displayName(conn);
-  recordTrail(method, params, result);
-  const host = maskedUrl(method, params, result)?.host;
+  recordTrail(method, sendParams, result, null, ms);
+  if ((method === 'look' || method === 'read') && typeof result.text === 'string' && !result.isError) {
+    const key = `${conn.id}|${method}|${JSON.stringify(sendParams)}`;
+    const prev = lastReply.get(key);
+    if (!full && prev && prev.text === result.text && Date.now() - prev.t < SAME_MS) {
+      result.text = `Unchanged since the previous ${method} (${ago(prev.t)}). Pass full:true to see it again.`;
+    } else {
+      lastReply.set(key, {text: result.text, t: Date.now()});
+    }
+  }
+  const host = maskedUrl(method, sendParams, result)?.host;
   const hint = host ? memoryHint(host) : '';
   if (hint && typeof result.text === 'string') result.text += hint;
+  if (ms > SLOW_MS && !NO_SLOW_NOTE.has(method) && typeof result.text === 'string') result.text += `\n(took ${(ms / 1000).toFixed(1)}s)`;
   return result;
 }
 
@@ -563,6 +591,7 @@ server.registerTool(
     inputSchema: {
       scope: z.string().optional().describe('"main" (default), "all", "viewport", a ref, or a CSS selector.'),
       max: z.number().optional().describe('Max elements to list (default 150).'),
+      full: z.boolean().optional().describe('Show the full view even if nothing changed since the last look.'),
     },
   },
   tool('look', 30_000),
@@ -690,6 +719,7 @@ server.registerTool(
       scope: z.string().optional().describe('"main" (default), "all", a ref, or a CSS selector.'),
       maxChars: z.number().optional().describe('Default 6000.'),
       offset: z.number().optional().describe('Character offset to continue a long text.'),
+      full: z.boolean().optional().describe('Show the full text even if nothing changed since the last read.'),
     },
   },
   tool('read', 30_000),
@@ -864,6 +894,80 @@ function trailSummary(site) {
     .join('\n\n');
 }
 
+
+// ---- history / stats / report (built from the run log and the trail files) --
+const hhmm = iso => iso.slice(11, 19);
+const secs = ms => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+const stepLabel = e => (e.steps?.length ? ' ' + e.steps.map(x => (x.target ? `${x.do}"${x.target}"` : x.do)).join(',') : '');
+
+function loadTrail(days = TRAIL_DAYS) {
+  const out = [];
+  try {
+    for (const f of fs.readdirSync(TRAIL_DIR).filter(x => x.endsWith('.jsonl')).sort().slice(-days)) {
+      for (const line of fs.readFileSync(path.join(TRAIL_DIR, f), 'utf8').split('\n')) {
+        if (!line) continue;
+        try {
+          out.push(JSON.parse(line));
+        } catch {}
+      }
+    }
+  } catch {}
+  return out;
+}
+
+function historyText(site, limit = 25) {
+  const list = runLog.filter(e => !site || e.host.includes(site)).slice(-limit);
+  if (!list.length) return 'No steps recorded in this session yet.';
+  return list
+    .map(e => `${hhmm(e.t)} ${e.ok ? 'ok ' : 'ERR'} ${e.tool}${stepLabel(e)} ${e.host}${e.path === '/' ? '' : e.path} ${secs(e.ms)} ~${e.tok}tok${e.err ? ` - ${e.err}` : ''}`)
+    .join('\n');
+}
+
+function statsText(site) {
+  const list = loadTrail().filter(e => e.ms != null && (!site || e.host.includes(site)));
+  if (!list.length) return 'No timing data yet (it is recorded from this version on).';
+  const by = new Map();
+  for (const e of list) {
+    const b = by.get(e.tool) || {n: 0, ms: 0, tok: 0, max: 0, err: 0};
+    by.set(e.tool, b);
+    b.n++;
+    b.ms += e.ms;
+    b.tok += e.tok || 0;
+    b.max = Math.max(b.max, e.ms);
+    if (!e.ok) b.err++;
+  }
+  const rows = [...by].sort((a, b) => b[1].tok - a[1].tok).map(([k, b]) => `${k}: ${b.n} calls, avg ${secs(Math.round(b.ms / b.n))}, max ${secs(b.max)}, avg ~${Math.round(b.tok / b.n)}tok, total ~${b.tok}tok${b.err ? `, ${b.err} errors` : ''}`);
+  const slow = [...list].sort((a, b) => b.ms - a.ms).slice(0, 5).map(e => `${secs(e.ms)} ${e.tool}${stepLabel(e)} ${e.host}${e.path}`);
+  const big = [...list].sort((a, b) => (b.tok || 0) - (a.tok || 0)).slice(0, 5).map(e => `~${e.tok}tok ${e.tool} ${e.host}${e.path}`);
+  return `${list.length} calls, last ${TRAIL_DAYS} days${site ? ` on ${site}` : ''}\nBy tool (most tokens first):\n${rows.join('\n')}\nSlowest:\n${slow.join('\n')}\nLargest replies:\n${big.join('\n')}`;
+}
+
+function reportText(site) {
+  const list = runLog.filter(e => !site || e.host.includes(site));
+  if (!list.length) return 'Nothing done in this session yet.';
+  const total = list.reduce((a, e) => a + e.ms, 0);
+  const tok = list.reduce((a, e) => a + (e.tok || 0), 0);
+  const errs = list.filter(e => !e.ok);
+  const lines = [`Session report: ${list.length} calls over ${secs(Date.now() - SESSION_START)} (${secs(total)} waiting on the browser), ~${tok} tokens of replies, ${errs.length} failed.`];
+  const hosts = new Map();
+  for (const e of list) {
+    const h = hosts.get(e.host) || {pages: new Set(), acts: [], n: 0};
+    hosts.set(e.host, h);
+    h.n++;
+    h.pages.add(e.path);
+    for (const x of e.steps || []) if (x.do !== 'wait') h.acts.push(x.target ? `${x.do} "${x.target}"` : x.do);
+  }
+  for (const [host, h] of hosts) {
+    lines.push(`\n${host}: ${h.n} calls, ${h.pages.size} page${h.pages.size === 1 ? '' : 's'}`);
+    lines.push(`  pages: ${[...h.pages].slice(0, 8).join(', ')}`);
+    if (h.acts.length) lines.push(`  actions (${h.acts.length}): ${h.acts.slice(0, 25).join(', ')}${h.acts.length > 25 ? ', ...' : ''}`);
+  }
+  if (errs.length) lines.push('\nFailures:', ...errs.slice(-8).map(e => `  ${hhmm(e.t)} ${e.tool}${stepLabel(e)}: ${e.err}`));
+  const slow = [...list].sort((a, b) => b.ms - a.ms).slice(0, 3).filter(e => e.ms > 2000);
+  if (slow.length) lines.push('\nSlowest:', ...slow.map(e => `  ${secs(e.ms)} ${e.tool}${stepLabel(e)} ${e.host}${e.path}`));
+  return lines.join('\n');
+}
+
 // Memory: per-user notes about sites, kept in ~/.sidekick/memory (not in the repo).
 const memName = n => String(n || '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 server.registerTool(
@@ -876,14 +980,15 @@ server.registerTool(
       'Check notes before working on a known site. After a task, turn the trail into a SHORT GENERAL checklist (where to go, what to prepare first, order and blockers, quirks) ' +
       'and save it; put a line "sites: host1, host2" at the top so the note is found again. Never store passwords, codes, card or ID numbers.',
     inputSchema: {
-      action: z.enum(['list', 'read', 'save', 'trail']).describe('list, read, save, or trail (what Sidekick did recently on a site, to turn into a general checklist).'),
-      site: z.string().optional().describe('trail: host to look at, e.g. "play.google.com" (default: all).'),
+      action: z.enum(['list', 'read', 'save', 'trail', 'history', 'report', 'stats']).describe('list, read, save, trail (recent work on a site, to turn into a checklist), history (this session\'s steps with results and timing), report (summary of this session), stats (timing and token use by tool, last 14 days).'),
+      site: z.string().optional().describe('trail/history/report/stats: host to look at, e.g. "play.google.com" (default: all).'),
+      limit: z.number().optional().describe('history: how many recent steps (default 25).'),
       name: z.string().optional().describe('Note name, e.g. "play-console-new-app" or "meta-ads-manager".'),
       text: z.string().optional().describe('save: the note, in short markdown.'),
       append: z.boolean().optional().describe('save: add to the end of the note instead of replacing it.'),
     },
   },
-  async ({action, name, text, append, site}) => {
+  async ({action, name, text, append, site, limit}) => {
     try {
       fs.mkdirSync(MEMORY_DIR, {recursive: true});
       if (action === 'list') {
@@ -899,6 +1004,9 @@ server.registerTool(
         });
       }
       if (action === 'trail') return toContent({text: trailSummary(site)});
+      if (action === 'history') return toContent({text: historyText(site, limit)});
+      if (action === 'report') return toContent({text: reportText(site)});
+      if (action === 'stats') return toContent({text: statsText(site)});
       const n = memName(name);
       if (!n) throw new Error(`${action} needs "name".`);
       const file = path.join(MEMORY_DIR, `${n}.md`);
@@ -982,3 +1090,20 @@ log(`bridge v${VERSION} ready`);
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+// Auto-clean: on Windows, stdin often never closes when the parent Claude
+// session dies, leaving stale bridges that hold the ports. Exit when the
+// parent process is gone.
+const PARENT_PID = process.ppid;
+if (PARENT_PID) {
+  setInterval(() => {
+    try {
+      process.kill(PARENT_PID, 0);
+    } catch (e) {
+      if (e.code === 'ESRCH') {
+        log('parent process gone, exiting');
+        shutdown();
+      }
+    }
+  }, 5000).unref?.();
+}

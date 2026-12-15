@@ -128,7 +128,7 @@ the browser's "debugging this browser" bar may flash; asking for only the
 
 The `memory` tool keeps Sidekick's own notes about sites and tasks (how to do
 them, answers used, quirks) in `~/.sidekick/memory/*.md`: `list`, `read`,
-`save`, `trail`. Notes stay on your PC, not in this repo (point that folder at
+`save`, `trail`, `history`, `report`, `stats`. Notes stay on your PC, not in this repo (point that folder at
 a private repo of your own if you want history and backup).
 
 - **Trail:** Sidekick keeps a local trail of what it did (`~/.sidekick/trails`,
@@ -136,6 +136,14 @@ a private repo of your own if you want history and backup).
   values, page text, titles or code. `memory trail` summarizes it so the AI can
   write a short, general checklist (where to go, what to prepare, order,
   blockers, quirks) and save it for the next site or task.
+- **Timing and tokens (v0.1.8):** every trail entry also stores how long the
+  call took and an estimate of its reply size in tokens. `memory history` lists
+  this session's steps with result, time and tokens; `memory report` is a
+  summary (pages, actions, failures, slowest); `memory stats` ranks tools by
+  token use and time over 14 days. Calls slower than 6 s say so in their reply.
+  The side panel shows each step's time and result, and totals under Activity.
+- **Fewer tokens:** a `look` or `read` that is identical to the previous one
+  (same arguments, within 10 min) returns one line; pass `full: true` for the text.
 - **Hints:** a note starting with `sites: host1, host2` is mentioned the first
   time that site is used in a session.
 - **Safety:** `save` refuses text that looks like a password, one-time code,
