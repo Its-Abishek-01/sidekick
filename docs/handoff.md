@@ -220,6 +220,30 @@ Steps:
 7. Write results to `docs/progress.md` (log 26) and fix what broke in code, with
    tests on the fixture (`test/fixture/adset.html`). Commit only when the user asks.
 
+Variant chosen by the user (2026-12-15): build a NEW WhatsApp ad draft on the same
+Page and WhatsApp number as the existing draft (details, ids and quirks are in the
+memory note `meta-ads-new-ad-build`; do not copy ids into this public repo). Use the
+standard budget (Daily budget Rs 120, 3 days). Stop at the Review tab. The user adds
+funds and presses Publish; never add a payment method, enter codes or publish. Ask the
+user for the poster file (they pick it in the file picker), primary text, headline and
+description before the Ad step. Do not touch or duplicate the existing draft.
+The user said to decide everything: the goal is to fill the memory (playbooks and
+locators for Meta's ad sites), not the ad itself. Use the existing text (primary text,
+headline and description from the memory note), start tomorrow 10:00 IST for 3 days,
+and the poster `D:\dev_abishek\sidekick-test\poster.png` (made locally, 1080x1080;
+the user picks it in the file picker). Save a playbook per step (campaign, ad set, ad)
+with `ask` on anything that spends or publishes, and a short memory note on what worked.
+
+Human-only moments: whenever the run gets stuck on something only the user can do
+(login or 2FA, OTP or verification code, file picker, payment or funds, a confirm
+dialog for a risky action, a CAPTCHA, a permission prompt, a window that must be in
+front), stop, tell the user exactly what to do (`ask_user`), and record it in the memory
+note `meta-ads-human-steps` (create it; `sites:` line at the top). One line each:
+step or page, what blocked, what the user did, how to tell it is done, and whether it
+can be avoided next time (for example "stay signed in", "keep the tab in front").
+Keep the note short and general. Never store passwords, codes, card or ID numbers.
+At the end, list these in the report so the user sees where human help is needed.
+
 Pass criteria: budget and schedule set in one `act`, errors read back, second run
 needs no `look`, no step takes more than a few seconds, nothing spent or published.
 
